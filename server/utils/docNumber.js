@@ -12,6 +12,9 @@ const PREFIXES = {
   stockTransfer: 'STF',
   paymentVoucher: 'PV',
   receiptVoucher: 'RV',
+  extraPurchase: 'EXP',
+  extraImport: 'EXI',
+  excelImport: 'XL',
 };
 
 // Generates sequential, financial-year-scoped document numbers, e.g. INV/2526/000042

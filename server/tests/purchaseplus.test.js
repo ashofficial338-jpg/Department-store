@@ -37,11 +37,15 @@ test('PP-01 a new supplier is added from purchase entry with just a name, and is
   assert.equal((await api('POST', '/vendors/quick', { token: pm, body: { name: '' } })).status, 400);
   s.newVendor = a.body.data._id;
 
-  // Ordering from it works, but only as a draft until an admin verifies it.
-  const po = await api('POST', '/purchases', { token: pm, body: { vendor: s.newVendor, items: [{ product: P._id, quantity: 2 }] } });
+  // Since 2026-12-01 verification is a badge only: an unverified supplier's order is approved like any other.
+  const ok = await api('POST', '/purchases', { token: pm, body: { vendor: s.newVendor, items: [{ product: P._id, quantity: 1 }] } });
+  assert.equal(ok.status, 201, JSON.stringify(ok.body));
+  assert.equal(ok.body.data.status, 'approved');
+  assert.equal((await api('DELETE', `/purchases/${ok.body.data._id}`, { token: admin })).status, 200, 'tidy up');
+  // A draft is still possible when asked for.
+  const po = await api('POST', '/purchases', { token: pm, body: { vendor: s.newVendor, approve: false, items: [{ product: P._id, quantity: 2 }] } });
   assert.equal(po.status, 201, JSON.stringify(po.body));
   assert.equal(po.body.data.status, 'draft');
-  assert.ok(po.body.notice);
   assert.equal(po.body.data.grandTotal, 0, 'rate is optional');
   s.draftPO = po.body.data._id;
 });
@@ -84,9 +88,9 @@ test('PP-03 one product, two brands on one PO: qty x rate per piece, brand carri
   const same = await api('POST', '/purchases', { token: admin, body: { vendor, items: [{ product: P._id, brand: s.brandA, quantity: 1 }, { product: P._id, brand: s.brandA, quantity: 2 }] } });
   assert.equal(same.status, 400, 'same product + same brand twice');
 
-  const ambiguous = await api('POST', '/purchases/invoices', { token: admin, body: { purchaseId: s.po, items: [{ product: P._id, quantity: 1 }] } });
+  const ambiguous = await api('POST', '/purchases/invoices', { token: admin, body: { receiveNow: false, purchaseId: s.po, items: [{ product: P._id, quantity: 1 }] } });
   assert.equal(ambiguous.status, 400, 'brand needed when the product is on the PO twice');
-  const inv = await api('POST', '/purchases/invoices', { token: admin, body: { purchaseId: s.po, items: [{ product: P._id, brand: s.brandA, quantity: 10 }, { product: P._id, brand: s.brandB, quantity: 4 }] } });
+  const inv = await api('POST', '/purchases/invoices', { token: admin, body: { receiveNow: false, purchaseId: s.po, items: [{ product: P._id, brand: s.brandA, quantity: 10 }, { product: P._id, brand: s.brandB, quantity: 4 }] } });
   assert.equal(inv.status, 201, JSON.stringify(inv.body));
   assert.equal(inv.body.data.grandTotal, 1241.4);
 

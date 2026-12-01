@@ -33,13 +33,13 @@ test('SP-01 purchase cycle gives the Excel numbers: invoices, QC, return, payabl
   s.po = po.body.data._id;
 
   // Invoice 1: paid in full at entry (cash purchase). Invoice 2: credit.
-  const i1 = await api('POST', '/purchases/invoices', { token: admin, body: { purchaseId: s.po, items: [{ product: rice._id, quantity: X.inv1 }], payNow: { amount: 72450, method: 'bank_transfer' } } });
+  const i1 = await api('POST', '/purchases/invoices', { token: admin, body: { receiveNow: false, purchaseId: s.po, items: [{ product: rice._id, quantity: X.inv1 }], payNow: { amount: 72450, method: 'bank_transfer' } } });
   assert.equal(i1.status, 201, JSON.stringify(i1.body));
   assert.equal(i1.body.data.grandTotal, 72450, 'Excel B23');
   assert.equal(i1.body.due, 0);
-  const tooMuch = await api('POST', '/purchases/invoices', { token: admin, body: { purchaseId: s.po, items: [{ product: rice._id, quantity: X.inv2 }], payNow: { amount: 99999, method: 'cash' } } });
+  const tooMuch = await api('POST', '/purchases/invoices', { token: admin, body: { receiveNow: false, purchaseId: s.po, items: [{ product: rice._id, quantity: X.inv2 }], payNow: { amount: 99999, method: 'cash' } } });
   assert.equal(tooMuch.status, 400, 'paid-now above the bill is refused (nothing saved)');
-  const i2 = await api('POST', '/purchases/invoices', { token: admin, body: { purchaseId: s.po, items: [{ product: rice._id, quantity: X.inv2 }] } });
+  const i2 = await api('POST', '/purchases/invoices', { token: admin, body: { receiveNow: false, purchaseId: s.po, items: [{ product: rice._id, quantity: X.inv2 }] } });
   assert.equal(i2.body.data.grandTotal, 48300, 'Excel B24');
   s.inv1 = i1.body.data._id; s.inv2 = i2.body.data._id;
 
@@ -50,7 +50,7 @@ test('SP-01 purchase cycle gives the Excel numbers: invoices, QC, return, payabl
   }
   assert.equal(await stockOf(rice._id), X.qc1 + X.qc2, 'only QC-passed bags in stock (98)');
 
-  const ret = await api('POST', '/purchases/returns', { token: admin, body: { purchaseInvoiceId: s.inv2, items: [{ product: rice._id, quantity: X.ret }] } });
+  const ret = await api('POST', '/purchases/returns', { token: admin, body: { dispatchNow: false, purchaseInvoiceId: s.inv2, items: [{ product: rice._id, quantity: X.ret }] } });
   assert.equal(ret.status, 201, JSON.stringify(ret.body));
   assert.equal(ret.body.data.totalAmount, 3622.5, 'Excel B39');
   const odc = await api('POST', '/dc/outward', { token: admin, body: { purchaseReturn: ret.body.data._id } });
@@ -130,7 +130,7 @@ test('SP-03 a return on a part-paid bill clears the amount due first, puts stock
 test('SP-04 brand picked at billing takes that brand\'s stock only', async () => {
   const brand = await api('POST', '/purchases/quick/brand', { token: admin, body: { name: `QA Rice Brand ${tag}`, product: rice._id } });
   const po = await api('POST', '/purchases', { token: admin, body: { vendor, items: [{ product: rice._id, brand: brand.body.data._id, quantity: 5, unitPrice: 1100 }] } });
-  const inv = await api('POST', '/purchases/invoices', { token: admin, body: { purchaseId: po.body.data._id, items: [{ product: rice._id, brand: brand.body.data._id, quantity: 5 }] } });
+  const inv = await api('POST', '/purchases/invoices', { token: admin, body: { receiveNow: false, purchaseId: po.body.data._id, items: [{ product: rice._id, brand: brand.body.data._id, quantity: 5 }] } });
   const dc = await api('POST', '/dc/inward', { token: admin, body: { purchaseInvoice: inv.body.data._id } });
   await api('POST', `/dc/inward/${dc.body.data._id}/process`, { token: admin, body: { items: [{ product: rice._id, brand: brand.body.data._id, receivedQuantity: 5 }] } });
 

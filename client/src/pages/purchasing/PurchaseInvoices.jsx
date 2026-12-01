@@ -7,6 +7,9 @@ import { purchaseService, purchaseAnalysisService } from '../../services/index.j
 import { FilterPanel, cleanParams } from '../../components/ui/FilterPanel.jsx';
 import { formatCurrency, formatDate } from '../../utils/format.js';
 import { lineKey, lineRef, lineLabel } from '../../utils/lines.js';
+import { PrintButton } from '../../components/DocumentPreview.jsx';
+import { useAuth } from '../../context/AuthContext.jsx';
+import { isAdmin } from '../../utils/permissions.js';
 
 const INVOICEABLE = ['approved', 'ordered', 'partially_invoiced'];
 const today = () => new Date().toISOString().slice(0, 10);
@@ -14,10 +17,16 @@ const EMPTY_FILTERS = { search: '', vendor: '', status: '', paymentStatus: '', m
 const PAY_METHODS = [['cash', 'Cash'], ['bank_transfer', 'Bank transfer'], ['upi', 'UPI'], ['card', 'Card']];
 const INVOICE_STATUS = ['pending_receipt', 'partially_received', 'received', 'cancelled'].map((v) => ({ value: v, label: v.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase()) }));
 
-// Purchase Invoice: raised against an approved Purchase Order (lines and rates come from the order).
-// Saving an invoice does not change stock - goods come in on an Inward DC against the invoice.
+// Purchase Invoice: raised against an approved Purchase Order (lines and rates come from the order). Confirming it
+// adds the received quantities to stock at once ("goods received now"); untick to receive later on an Inward DC.
+// Administrators can correct (re-post) or cancel an invoice - its stock and supplier balance are adjusted.
 export function PurchaseInvoices() {
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const admin = isAdmin(user);
+  const [receiveNow, setReceiveNow] = useState(true);
+  const [edit, setEdit] = useState(null); // { qty: {lineKey: qty}, vendorInvoiceNumber, invoiceDate }
+  const [busy, setBusy] = useState(false);
   const [params, setParams] = useSearchParams();
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -83,7 +92,7 @@ export function PurchaseInvoices() {
   }
 
   function closeCreate() {
-    setCreateOpen(false); setPo(null); setPoSearch(''); setVendorInvoiceNumber(''); setInvoiceDate(today()); setAllowOver(false); setPayNow(''); setPayMethod('cash');
+    setCreateOpen(false); setPo(null); setPoSearch(''); setVendorInvoiceNumber(''); setInvoiceDate(today()); setAllowOver(false); setPayNow(''); setPayMethod('cash'); setReceiveNow(true);
   }
 
   const lineTotal = (it) => (Number(qty[lineKey(it)]) || 0) * it.unitPrice * (1 + (it.gstRate || 0) / 100);
@@ -99,10 +108,11 @@ export function PurchaseInvoices() {
     try {
       if (payNow !== '' && (Number(payNow) < 0 || Number(payNow) > total + 0.005)) { toast.error('Paid amount must be between 0 and the invoice total.'); setSaving(false); return; }
       const res = await purchaseService.createInvoice({
-        purchaseId: po._id, vendorInvoiceNumber: vendorInvoiceNumber || undefined, invoiceDate, allowOverInvoice: allowOver, items,
+        purchaseId: po._id, vendorInvoiceNumber: vendorInvoiceNumber || undefined, invoiceDate, allowOverInvoice: allowOver, items, receiveNow,
         ...(Number(payNow) > 0 ? { payNow: { amount: Number(payNow), method: payMethod } } : {}),
       });
-      toast.success(res.due > 0 ? `Purchase invoice saved. ${formatCurrency(res.due)} payable to the supplier. Receive the goods on an Inward DC to add stock.` : 'Purchase invoice saved and paid. Receive the goods on an Inward DC to add stock.');
+      const stockNote = receiveNow ? 'Stock updated.' : 'Receive the goods on an Inward DC to add stock.';
+      toast.success(res.due > 0 ? `Purchase invoice saved. ${formatCurrency(res.due)} payable to the supplier. ${stockNote}` : `Purchase invoice saved and paid. ${stockNote}`);
       closeCreate();
       load();
     } catch (err) { toast.error(err.message); } finally { setSaving(false); }
@@ -125,7 +135,33 @@ export function PurchaseInvoices() {
     } catch (err) { toast.error(err.message); } finally { setPaying(false); }
   }
 
+  function startEdit() {
+    const q = {};
+    detail.items.forEach((it) => { q[lineKey(it)] = it.quantity; });
+    setEdit({ qty: q, vendorInvoiceNumber: detail.vendorInvoiceNumber || '', invoiceDate: String(detail.invoiceDate || detail.createdAt).slice(0, 10) });
+  }
+  async function saveEdit() {
+    const items = detail.items.map((it) => ({ ...lineRef(it), quantity: Number(edit.qty[lineKey(it)]) || 0 })).filter((i) => i.quantity > 0);
+    if (!items.length) { toast.error('Enter a quantity for at least one item (or cancel the invoice).'); return; }
+    setBusy(true);
+    try {
+      const res = await purchaseService.updateInvoice(detail._id, { items, vendorInvoiceNumber: edit.vendorInvoiceNumber, invoiceDate: edit.invoiceDate });
+      toast.success(res.message);
+      setEdit(null); setDetail(null); load();
+    } catch (err) { toast.error(err.message); } finally { setBusy(false); }
+  }
+  async function cancelInvoice() {
+    if (!window.confirm(`Cancel ${detail.invoiceNumber}? Its goods are taken back out of stock and the supplier balance is reduced.`)) return;
+    setBusy(true);
+    try {
+      const res = await purchaseService.cancelInvoice(detail._id);
+      toast.success(res.message);
+      setDetail(null); load();
+    } catch (err) { toast.error(err.message); } finally { setBusy(false); }
+  }
+
   const receivable = detail && ['pending_receipt', 'partially_received'].includes(detail.status);
+  const changeable = detail && admin && detail.status !== 'cancelled' && !(detail.returnedAmount > 0) && !(detail.returns || []).some((r) => r.status !== 'cancelled');
   const returnable = detail && detail.items.some((i) => (i.receivedQuantity || 0) > (i.returnedQuantity || 0));
 
   return (
@@ -195,7 +231,7 @@ export function PurchaseInvoices() {
               <Input label="Invoice Date" type="date" value={invoiceDate} onChange={(e) => setInvoiceDate(e.target.value)} />
             </div>
             <table className="w-full text-sm">
-              <thead><tr className="text-xs" style={{ color: 'var(--text-muted)' }}><th className="text-left py-1">Product</th><th className="text-right">Rate</th><th className="text-right">Ordered</th><th className="text-right">Invoiced</th><th className="text-right">Invoice Qty</th><th className="text-right">Amount</th></tr></thead>
+              <thead><tr className="text-xs" style={{ color: 'var(--text-muted)' }}><th className="text-left py-1">Product</th><th className="text-right">Rate</th><th className="text-right">Ordered</th><th className="text-right">Invoiced</th><th className="text-right">Received / Inv. Qty</th><th className="text-right">Amount</th></tr></thead>
               <tbody>
                 {po.items.map((it) => {
                   const pid = lineKey(it);
@@ -231,12 +267,15 @@ export function PurchaseInvoices() {
               <input type="checkbox" checked={allowOver} onChange={(e) => setAllowOver(e.target.checked)} />
               Allow invoicing beyond ordered quantity
             </label>
-            <p className="text-xs" style={{ color: 'var(--text-muted)' }}>Saving the invoice does not change stock. Stock is added when an Inward DC against this invoice is submitted.</p>
+            <label className="flex items-start gap-2 text-sm">
+              <input type="checkbox" className="mt-0.5" checked={receiveNow} onChange={(e) => setReceiveNow(e.target.checked)} />
+              <span>Goods received now - add these quantities to stock on confirm <span className="block text-xs" style={{ color: 'var(--text-muted)' }}>Untick if the goods arrive later (receive them on an Inward DC).</span></span>
+            </label>
           </form>
         )}
       </Modal>
 
-      <Modal open={!!detail} onClose={() => setDetail(null)} title={detail?.invoiceNumber} size="lg">
+      <Modal open={!!detail} onClose={() => { setDetail(null); setEdit(null); }} title={detail?.invoiceNumber} size="lg">
         {detail && (
           <div className="space-y-5">
             <div className="flex justify-between text-sm">
@@ -309,9 +348,34 @@ export function PurchaseInvoices() {
                 ))}
               </div>
             )}
-            <div className="flex gap-3">
+            {edit && (
+              <div className="space-y-3 p-3 rounded-lg" style={{ background: 'var(--bg-surface-muted)' }}>
+                <div className="text-sm font-medium">Correct this invoice - it is re-posted (stock and balances adjusted, payments carried over)</div>
+                <div className="grid grid-cols-2 gap-3">
+                  <Input label="Vendor Invoice #" value={edit.vendorInvoiceNumber} onChange={(e) => setEdit((x) => ({ ...x, vendorInvoiceNumber: e.target.value }))} />
+                  <Input label="Invoice Date" type="date" value={edit.invoiceDate} onChange={(e) => setEdit((x) => ({ ...x, invoiceDate: e.target.value }))} />
+                </div>
+                {detail.items.map((it) => (
+                  <div key={lineKey(it)} className="flex items-center justify-between gap-3 text-sm">
+                    <span>{lineLabel(it)}</span>
+                    <input type="number" min={0} step="any" value={edit.qty[lineKey(it)] ?? ''} onChange={(e) => setEdit((x) => ({ ...x, qty: { ...x.qty, [lineKey(it)]: e.target.value } }))}
+                      className="w-24 rounded border px-1.5 py-1 text-xs text-right" style={{ borderColor: 'var(--border-subtle)', background: 'var(--bg-surface)' }} aria-label={`Quantity for ${lineLabel(it)}`} />
+                  </div>
+                ))}
+                <div className="flex justify-end gap-2">
+                  <Button size="sm" variant="outline" onClick={() => setEdit(null)}>Back</Button>
+                  <Button size="sm" onClick={saveEdit} loading={busy}>Save Changes</Button>
+                </div>
+              </div>
+            )}
+            <div className="flex flex-wrap gap-2">
+              <PrintButton kind="invoice" id={detail._id} title={`Purchase Invoice ${detail.invoiceNumber}`} size="md" />
               {receivable && <Button onClick={() => navigate(`/dc/inward?invoice=${detail._id}`)}>Receive on Inward DC</Button>}
               {returnable && <Button variant="outline" onClick={() => navigate(`/purchasing/returns?invoice=${detail._id}`)}>Create Purchase Return</Button>}
+              {changeable && !edit && (detail.entryType === 'entry'
+                ? <Button variant="outline" onClick={() => navigate('/purchasing/entry')}>Edit on Purchase Entry</Button>
+                : <Button variant="outline" onClick={startEdit}>Edit</Button>)}
+              {changeable && !edit && <Button variant="danger" onClick={cancelInvoice} loading={busy}>Cancel Invoice</Button>}
             </div>
           </div>
         )}

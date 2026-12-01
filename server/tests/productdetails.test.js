@@ -59,7 +59,7 @@ test('PD-02 only admins edit; edits keep everything else; SKU stays unique', asy
 test('PD-03 a new product shows up in purchase, stock and the overview (stock by brand, purchase history)', async () => {
   const po = await api('POST', '/purchases', { token: admin, body: { vendor, items: [{ product: P._id, brand: P.brand, quantity: 10, unitPrice: 52.5 }] } });
   assert.equal(po.status, 201, JSON.stringify(po.body));
-  const inv = await api('POST', '/purchases/invoices', { token: admin, body: { purchaseId: po.body.data._id, items: [{ product: P._id, quantity: 10 }] } });
+  const inv = await api('POST', '/purchases/invoices', { token: admin, body: { receiveNow: false, purchaseId: po.body.data._id, items: [{ product: P._id, quantity: 10 }] } });
   const dc = await api('POST', '/dc/inward', { token: admin, body: { purchaseInvoice: inv.body.data._id } });
   await api('POST', `/dc/inward/${dc.body.data._id}/process`, { token: admin, body: { items: [{ product: P._id, receivedQuantity: 10 }] } });
 

@@ -474,7 +474,7 @@ export async function vendorRows(f) {
   const [vendors, buys, returns, balances] = await Promise.all([
     Vendor.find().select('name gstin phone paymentTerms').lean(),
     Purchase.aggregate([{ $match: { createdAt: { $gte: f.from, $lte: f.to }, status: { $ne: 'draft' } } }, { $group: { _id: '$vendor', orders: { $sum: 1 }, total: { $sum: '$grandTotal' }, paid: { $sum: '$amountPaid' } } }]),
-    PurchaseReturn.aggregate([{ $match: { createdAt: { $gte: f.from, $lte: f.to } } }, { $group: { _id: '$vendor', amount: { $sum: '$totalAmount' } } }]),
+    PurchaseReturn.aggregate([{ $match: { createdAt: { $gte: f.from, $lte: f.to }, status: { $ne: 'cancelled' } } }, { $group: { _id: '$vendor', amount: { $sum: '$totalAmount' } } }]),
     Purchase.aggregate([{ $match: { status: { $in: PAYABLE_STATUSES } } }, { $group: { _id: '$vendor', due: { $sum: { $subtract: [BILLED_EXPR, '$amountPaid'] } } } }]),
   ]);
   const by = (rows) => new Map(rows.map((r) => [String(r._id), r]));
@@ -493,7 +493,7 @@ export async function transactionRows(f, ids) {
     want('sale') ? salesInvoiceRows(f, ids) : [],
     want('sales_return') ? SalesReturn.find({ createdAt: range }).populate('sale', 'invoiceNumber').populate('customer', 'name').lean() : [],
     want('purchase') ? purchaseRows(f, ids) : [],
-    want('purchase_return') ? PurchaseReturn.find({ createdAt: range, ...(f.vendor ? { vendor: oid(f.vendor) } : {}) }).populate('purchase', 'poNumber').populate('vendor', 'name').lean() : [],
+    want('purchase_return') ? PurchaseReturn.find({ createdAt: range, status: { $ne: 'cancelled' }, ...(f.vendor ? { vendor: oid(f.vendor) } : {}) }).populate('purchase', 'poNumber').populate('vendor', 'name').lean() : [],
     want('expense') ? expenseRows(f) : [],
     want('payment') ? Payment.find({ paymentDate: range }).populate('party', 'name').lean() : [],
   ]);

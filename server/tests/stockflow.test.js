@@ -42,7 +42,7 @@ async function assertSame(expected, msg) {
 async function receiveViaInvoice(quantity, poExtra = {}) {
   const po = await api('POST', '/purchases', { token: admin, body: { vendor, ...poExtra, items: [{ product: P._id, quantity, unitPrice: 10, gstRate: 0 }] } });
   assert.equal(po.status, 201, JSON.stringify(po.body));
-  const inv = await api('POST', '/purchases/invoices', { token: admin, body: { purchaseId: po.body.data._id, items: [{ product: P._id, quantity }] } });
+  const inv = await api('POST', '/purchases/invoices', { token: admin, body: { receiveNow: false, purchaseId: po.body.data._id, items: [{ product: P._id, quantity }] } });
   assert.equal(inv.status, 201, JSON.stringify(inv.body));
   const dcDoc = await api('POST', '/dc/inward', { token: admin, body: { purchaseInvoice: inv.body.data._id, ...(poExtra.distributionCenter ? { distributionCenter: poExtra.distributionCenter } : {}) } });
   assert.equal(dcDoc.status, 201, JSON.stringify(dcDoc.body));
@@ -127,7 +127,7 @@ test('FLOW-04 single department: no store or DC needs to be chosen anywhere', as
   assert.equal(String(sale.body.data.store), String(main._id));
   await assertSame(4, 'POS bill without a store');
 
-  const ret = await api('POST', '/purchases/returns', { token: admin, body: { purchaseInvoiceId: invoice._id, items: [{ product: P._id, quantity: 2 }] } });
+  const ret = await api('POST', '/purchases/returns', { token: admin, body: { dispatchNow: false, purchaseInvoiceId: invoice._id, items: [{ product: P._id, quantity: 2 }] } });
   assert.equal(ret.status, 201, JSON.stringify(ret.body));
   const out = await api('POST', '/dc/outward', { token: admin, body: { purchaseReturn: ret.body.data._id } });
   assert.equal(out.status, 201, JSON.stringify(out.body));

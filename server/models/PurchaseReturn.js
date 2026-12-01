@@ -30,7 +30,9 @@ const purchaseReturnSchema = new mongoose.Schema(
     processedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     // A return never moves stock itself: it goes out on an Outward DC. Returns made before this flow have no
     // status (their stock was taken out when they were saved) and cannot get an Outward DC.
-    status: { type: String, enum: ['pending_dispatch', 'partially_dispatched', 'dispatched'] },
+    status: { type: String, enum: ['pending_dispatch', 'partially_dispatched', 'dispatched', 'cancelled'] },
+    cancelledAt: Date,
+    cancelledBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
   },
   { timestamps: true }
 );

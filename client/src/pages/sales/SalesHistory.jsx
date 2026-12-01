@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
-import { PageHeader, DataTable, StatusBadge, Modal } from '../../components/ui/index.js';
+import { Pencil } from 'lucide-react';
+import { PageHeader, DataTable, StatusBadge, Modal, Button } from '../../components/ui/index.js';
+import { useAuth } from '../../context/AuthContext.jsx';
+import { isAdmin } from '../../utils/permissions.js';
 import { FilterPanel, cleanParams } from '../../components/ui/FilterPanel.jsx';
 import SalePaymentPanel from '../../components/sales/SalePaymentPanel.jsx';
 import { salesService, customerService, productService, brandService } from '../../services/index.js';
@@ -15,6 +18,8 @@ const EMPTY = {
 const opt = (pairs) => pairs.map(([value, label]) => ({ value, label }));
 
 export function SalesHistory() {
+  const { user } = useAuth();
+  const navigate = useNavigate();
   const [rows, setRows] = useState([]);
   const [summary, setSummary] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -126,6 +131,14 @@ export function SalesHistory() {
               <span>GST: <strong>{formatCurrency(detail.taxAmount || 0)}</strong></span>
               <span>Total: <strong>{formatCurrency(detail.grandTotal)}</strong></span>
             </div>
+            {detail.status === 'cancelled' && detail.replacedBy && (
+              <p className="text-xs" style={{ color: 'var(--text-muted)' }}>This bill was edited: it was cancelled and replaced by a corrected bill.</p>
+            )}
+            {isAdmin(user) && detail.billType === 'simple' && detail.status === 'completed' && !(detail.receipts?.length) && (
+              <div className="flex justify-end">
+                <Button size="sm" variant="outline" icon={Pencil} onClick={() => navigate(`/pos?edit=${detail._id}`)}>Edit Bill</Button>
+              </div>
+            )}
             <div className="pt-3 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
               <SalePaymentPanel sale={detail} onChange={(s) => { setDetail({ ...detail, ...s, customer: detail.customer }); load(); }} />
             </div>

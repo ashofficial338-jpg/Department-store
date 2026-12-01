@@ -23,6 +23,7 @@ import { assertActiveStore, mainStoreId } from '../utils/storeGuard.js';
 import Brand from '../models/Brand.js';
 import { resolveSaleCustomer } from './tradeController.js';
 import { requireFields } from '../utils/fieldRules.js';
+import { FULL_ACCESS_ROLES } from '../config/permissions.js';
 import { unitMap, normCode, compatible, convert, productUnits, round, unitRate } from '../utils/units.js';
 
 // POS billing. Everything that affects money or stock is decided here, never by the browser:
@@ -398,20 +399,22 @@ async function reverseLedger(referenceId, narration, userId) {
   }
 }
 
-export const cancelSale = catchAsync(async (req, res) => {
-  const sale = await Sale.findById(req.params.id);
-  if (!sale) throw new ApiError(404, 'Invoice not found.');
+// Checks that a bill can still be cancelled (or replaced by an edited bill).
+function assertCancellable(sale, hasReturns) {
   if (sale.status === 'cancelled') throw new ApiError(400, 'This invoice is already cancelled.');
   if (sale.receipts?.length) throw new ApiError(400, 'Payments have been received against this invoice. Process a sales return instead of cancelling.');
-  if (['returned', 'partially_returned'].includes(sale.status) || await SalesReturn.exists({ sale: sale._id })) {
+  if (['returned', 'partially_returned'].includes(sale.status) || hasReturns) {
     throw new ApiError(400, 'This invoice has returns against it. Process the remaining items as a sales return instead of cancelling.');
   }
+}
 
+// Cancels a bill: stock back, ledger reversed, customer balance and loyalty points reduced.
+async function cancelSaleDoc(req, sale, { note = 'Invoice cancelled' } = {}) {
   if (sale.status === 'completed') {
     // Flip the status first (atomically) so two simultaneous cancels cannot both restock.
     const claimed = await Sale.findOneAndUpdate({ _id: sale._id, status: 'completed' }, { status: 'cancelled' });
     if (!claimed) throw new ApiError(409, 'This invoice was changed by someone else. Refresh and try again.');
-    // Simple bills took stock only for priced lines (baseQty, in the product's base unit) - only that goes back.
+    // Billing-screen lines give back what they took (baseQty, in the product's base unit); old name-only lines took none.
     for (const line of sale.items) {
       if (sale.billType === 'simple' && !(line.baseQty > 0)) continue;
       const qty = sale.billType === 'simple' ? line.baseQty : line.quantity;
@@ -421,7 +424,7 @@ export const cancelSale = catchAsync(async (req, res) => {
         product: line.product, batch: line.batch, quantity: qty, type: 'sale_return',
         destination: sale.store, destinationModel: 'Store',
         referenceType: 'Sale', referenceId: sale._id, referenceNumber: sale.invoiceNumber,
-        notes: 'Invoice cancelled', user: req.user._id,
+        notes: note, user: req.user._id,
       });
     }
     await reverseLedger(sale._id, `Cancelled ${sale.invoiceNumber}`, req.user._id);
@@ -438,45 +441,54 @@ export const cancelSale = catchAsync(async (req, res) => {
   } else {
     await Sale.updateOne({ _id: sale._id }, { status: 'cancelled' });
   }
-  await recordAudit({ req, action: 'sale.cancel', entity: 'Sale', entityId: sale._id, oldValue: { status: sale.status } });
+  await recordAudit({ req, action: 'sale.cancel', entity: 'Sale', entityId: sale._id, oldValue: { status: sale.status }, newValue: { note } });
+}
+
+export const cancelSale = catchAsync(async (req, res) => {
+  const sale = await Sale.findById(req.params.id);
+  if (!sale) throw new ApiError(404, 'Invoice not found.');
+  assertCancellable(sale, await SalesReturn.exists({ sale: sale._id }));
+  await cancelSaleDoc(req, sale);
   res.json({ success: true, data: await Sale.findById(sale._id) });
 });
 
-// ---------- Simple bill (Billing screen) ----------
-// Each line: product, quantity + unit (g, kg, mg, ml, L, pcs, dozen, packet, ... see utils/units.js).
-// * Priced product (Product Master selling price > 0): the rate is the catalogue price per the product's selling
-//   unit (anything the browser sends is ignored), the quantity is converted to that unit (250 g of Rs 60/kg rice
-//   = Rs 15), the product's discount % applies, and the stock is checked and taken in the product's base unit.
-// * Name-only product (no selling price): the cashier types the rate per `rateUnit` (kg by default) - no stock.
-// Only compatible units convert (weight <-> weight, volume <-> volume, pcs <-> dozen); a packet converts to
-// grams only when the product's net content per packet is set. GST = taxable x the product's GST %; the GST type
-// in Pricing & GST decides the split (Intra-State -> CGST + SGST, Inter-State -> IGST). Total = taxable + GST.
+// ---------- Simple bill (Billing screen) = the Sales Entry ----------
+// Each line: product, quantity + unit (g, kg, mg, ml, L, pcs, dozen, packet, ... see utils/units.js), rate.
+// * Rate: the Product Master selling price per its selling unit (or a unit's own rate, e.g. per box) unless the
+//   cashier types another rate (per `rateUnit`). A product with no selling price needs a typed rate. The product's
+//   discount % applies only at the catalogue rate.
+// * Stock: every line takes its quantity from the central stock, converted to the product's stock (base) unit;
+//   the bill is refused when the stock is short.
+// * Bill discount (amount, before GST) is spread over the lines in proportion to their taxable value.
+// GST = taxable x the product's GST %; Pricing & GST decides the split (Intra-State -> CGST + SGST, Inter -> IGST).
 // Unit, rate and amounts are stored on the bill, so later price changes never alter old bills.
 const SIMPLE_PAYMENTS = ['cash', 'upi', 'card', 'bank_transfer'];
+const blankValue = (v) => v === undefined || v === null || v === '';
 
 function priceLine(it, product, units) {
+  if (product.status !== 'active') throw new ApiError(400, `${product.name} is ${product.status} and cannot be sold.`);
   const unit = normCode(it.unit);
   if (!units.has(unit)) throw new ApiError(400, `Unknown unit "${it.unit}" for ${product.name}.`);
   const quantity = positive(it.quantity, `Quantity for ${product.name}`, { max: 1000000 });
   // Conversion rules of the product (box = 24 pcs, packet = 500 g...) take part in every conversion.
   const pack = product;
-  const ownRate = unitRate(product, normCode(it.unit), 'sellingPrice');
-  const catalogue = product.sellingPrice > 0 || ownRate !== null;
-  let rateUnit; let rate; let base;
-  if (catalogue) {
-    if (product.status !== 'active') throw new ApiError(400, `${product.name} is ${product.status} and cannot be sold.`);
-    const { sellingUnit, baseUnit } = productUnits(product, units);
-    // A unit with its own selling rate (e.g. per box) is billed at that rate; other units convert to the selling unit.
-    rateUnit = ownRate !== null ? normCode(it.unit) : sellingUnit;
-    rate = ownRate !== null ? ownRate : product.sellingPrice;
-    base = baseUnit;
-    if (!compatible(normCode(it.unit), baseUnit, units, pack)) {
-      throw new ApiError(400, `${product.name} is stocked in ${units.get(baseUnit)?.short}; ${units.get(normCode(it.unit))?.short || it.unit} does not convert to it. Add a conversion rule in Product Master.`);
-    }
-  } else {
-    rateUnit = normCode(it.rateUnit || 'kg');
+  const { sellingUnit, baseUnit } = productUnits(product, units);
+  if (!compatible(unit, baseUnit, units, pack)) {
+    throw new ApiError(400, `${product.name} is stocked in ${units.get(baseUnit)?.short}; ${units.get(unit)?.short || it.unit} does not convert to it. Bill it in ${units.get(baseUnit)?.short}, or add a conversion rule in Product Master.`);
+  }
+  const ownRate = unitRate(product, unit, 'sellingPrice');
+  const catalogueRate = ownRate !== null ? ownRate : (product.sellingPrice > 0 ? product.sellingPrice : null);
+  const catalogueUnit = ownRate !== null ? unit : sellingUnit;
+  let rate; let rateUnit; let edited = false;
+  if (!blankValue(it.rate)) {
+    rateUnit = it.rateUnit ? normCode(it.rateUnit) : catalogueUnit;
     if (!units.has(rateUnit)) throw new ApiError(400, `Unknown rate unit "${it.rateUnit}" for ${product.name}.`);
     rate = number(it.rate, `Rate for ${product.name}`, { min: 0, max: 1000000 });
+    edited = catalogueRate === null || rateUnit !== catalogueUnit || Math.abs(rate - catalogueRate) > 0.00001;
+  } else {
+    if (catalogueRate === null) throw new ApiError(400, `Enter the rate for ${product.name} (it has no selling price in Product Master).`);
+    rate = catalogueRate;
+    rateUnit = catalogueUnit;
   }
   const u = units.get(unit);
   if (!compatible(unit, rateUnit, units, pack)) {
@@ -487,30 +499,60 @@ function priceLine(it, product, units) {
   if (u.family.startsWith('pack:') && !Number.isInteger(quantity)) throw new ApiError(400, `Quantity for ${product.name} must be a whole number of ${u.short}s.`);
   const rateQty = convert(quantity, unit, rateUnit, units, pack);
   const gross = round2(rateQty * rate);
-  const discountPercent = catalogue ? Math.min(100, Math.max(0, Number(product.discountPercent) || 0)) : 0;
+  const discountPercent = edited ? 0 : Math.min(100, Math.max(0, Number(product.discountPercent) || 0));
   const discountAmount = round2((gross * discountPercent) / 100);
   const line = {
     product: product._id, productName: product.name, sku: product.sku, quantity, unit, rateUnit, unitPrice: rate,
+    rateEdited: edited, ...(edited && catalogueRate !== null ? { listPrice: catalogueRate } : {}),
     discountPercent, grossAmount: gross, discountAmount, taxableAmount: round2(gross - discountAmount),
+    baseUnit, baseQty: convert(quantity, unit, baseUnit, units, pack),
   };
   if (u.family === 'mass') line.quantityKg = convert(quantity, unit, 'kg', units);
-  if (catalogue) { line.baseUnit = base; line.baseQty = convert(quantity, unit, base, units, pack); }
   return line;
 }
 
-export const createSimpleBill = catchAsync(async (req, res) => {
-  const { items, paymentMethod = 'cash' } = req.body || {};
+// Spreads a bill discount over the lines by taxable value (last line takes the rounding remainder).
+export function spreadBillDiscount(lines, discount) {
+  if (!(discount > 0)) return;
+  const total = round2(lines.reduce((t, l) => t + l.taxableAmount, 0));
+  if (discount > total + 0.001) throw new ApiError(400, `Bill discount (₹${discount}) cannot be more than the bill value (₹${total}).`);
+  let left = discount;
+  lines.forEach((l, i) => {
+    const share = i === lines.length - 1 ? round2(left) : round2((discount * l.taxableAmount) / total);
+    const take = Math.min(share, l.taxableAmount);
+    l.billDiscount = take;
+    l.discountAmount = round2((l.discountAmount || 0) + take);
+    l.taxableAmount = round2(l.taxableAmount - take);
+    left = round2(left - take);
+  });
+}
+
+// Saves a Billing-screen bill (used by the Billing screen and by the Sale Excel import). Returns
+// { sale, duplicate, message }. `billDate` (optional) dates the bill, e.g. the date in an imported sheet.
+export async function createSimpleBillDoc(req, body = {}, { billDate } = {}) {
+  const { items, paymentMethod = 'cash' } = body || {};
   oneOf(paymentMethod, SIMPLE_PAYMENTS, 'Payment method');
   // Optional customer (existing id, or name + phone to add one). Needed when part of the bill is left unpaid.
-  const customerDoc = await resolveSaleCustomer(req, req.body?.customer, req.body?.newCustomer);
+  const customerDoc = await resolveSaleCustomer(req, body?.customer, body?.newCustomer);
   await requireFields('billing', { customer: customerDoc?._id });
-  const clientRequestId = req.body?.clientRequestId ? String(req.body.clientRequestId).slice(0, 100) : undefined;
+  const clientRequestId = body?.clientRequestId ? String(body.clientRequestId).slice(0, 100) : undefined;
   if (clientRequestId) {
     const first = await Sale.findOne({ clientRequestId });
-    if (first) return res.json({ success: true, data: first, duplicate: true });
+    if (first) return { sale: first, duplicate: true };
   }
   if (!Array.isArray(items) || !items.length) throw new ApiError(400, 'Add at least one product to the bill.');
   if (items.length > MAX_LINES) throw new ApiError(400, `A bill can have at most ${MAX_LINES} lines.`);
+
+  // Editing a saved bill (administrators): the old bill is cancelled and this one replaces it.
+  let old = null;
+  if (body?.replaces) {
+    if (!FULL_ACCESS_ROLES.includes(req.user.role)) throw new ApiError(403, 'Only an administrator can edit a saved bill.');
+    old = await Sale.findById(requireId(body.replaces, 'Bill'));
+    if (!old) throw new ApiError(404, 'The bill being edited was not found.');
+    if (old.billType !== 'simple') throw new ApiError(400, 'Only bills made on the Billing screen can be edited.');
+    assertCancellable(old, await SalesReturn.exists({ sale: old._id }));
+    if (old.status !== 'completed') throw new ApiError(400, 'Only a completed bill can be edited.');
+  }
 
   const settings = await Settings.findOne().select('gstType customUnits').lean();
   const interState = settings?.gstType === 'inter';
@@ -524,17 +566,20 @@ export const createSimpleBill = catchAsync(async (req, res) => {
     const line = priceLine(it, product, units);
     if (it.brand) {
       requireId(it.brand, 'Brand');
-      if (line.baseQty === undefined) throw new ApiError(400, `${product.name} has no selling price, so it is not sold from stock - remove the brand or set a price in Product Master.`);
       const brand = await Brand.findById(it.brand).select('name').lean();
       if (!brand) throw new ApiError(400, 'A brand on this bill was not found.');
       line.brand = brand._id;
       line.brandName = brand.name;
     }
-    const gstRate = Number(product.gstRate) || 0;
-    const tax = round2((line.taxableAmount * gstRate) / 100);
+    line.gstRate = Number(product.gstRate) || 0;
+    lines.push(line);
+  }
+  const billDiscount = blankValue(body?.billDiscount) ? 0 : round2(number(body.billDiscount, 'Bill discount', { min: 0, max: 1e9 }));
+  spreadBillDiscount(lines, billDiscount);
+  for (const line of lines) {
+    const tax = round2((line.taxableAmount * line.gstRate) / 100);
     const cgst = interState ? 0 : round2(tax / 2);
-    const sgst = interState ? 0 : round2(tax - cgst);
-    lines.push({ ...line, gstRate, cgst, sgst, igst: interState ? tax : 0, taxAmount: tax, totalAmount: round2(line.taxableAmount + tax) });
+    Object.assign(line, { cgst, sgst: interState ? 0 : round2(tax - cgst), igst: interState ? tax : 0, taxAmount: tax, totalAmount: round2(line.taxableAmount + tax) });
   }
   const sum = (k) => round2(lines.reduce((t, l) => t + (l[k] || 0), 0));
   const taxableTotal = sum('taxableAmount');
@@ -542,52 +587,60 @@ export const createSimpleBill = catchAsync(async (req, res) => {
   const total = round2(taxableTotal + taxTotal);
   if (total <= 0) throw new ApiError(400, 'The bill total must be more than zero.');
   // Amount received now (default: the whole bill). The rest is a credit sale on the customer's account.
-  const received = req.body?.amountReceived === undefined || req.body?.amountReceived === null || req.body?.amountReceived === ''
-    ? total : round2(number(req.body.amountReceived, 'Amount received', { min: 0, max: 1e9 }));
+  const received = body?.amountReceived === undefined || body?.amountReceived === null || body?.amountReceived === ''
+    ? total : round2(number(body.amountReceived, 'Amount received', { min: 0, max: 1e9 }));
   if (received > total + 0.001) throw new ApiError(400, `Amount received (₹${received}) is more than the bill total (₹${total}).`);
   const credit = round2(total - received);
   if (credit > 0.001 && !customerDoc) throw new ApiError(400, 'Select or add the customer for a credit / part-paid bill.');
 
-  // Priced products: check the stock (in the base unit, with a clear message), then take it atomically -
-  // the conditional decrement in reserveStock never lets stock go below zero.
-  const stockLines = lines.filter((l) => l.baseQty !== undefined).map((l) => ({ product: l.product, brand: l.brand, brandName: l.brandName, quantity: l.baseQty, productName: l.productName, ref: l }));
-  if (stockLines.length) {
-    const need = new Map();
-    for (const l of stockLines) need.set(String(l.product), round((need.get(String(l.product)) || 0) + l.quantity, 6));
-    const storeId = await mainStoreId();
-    const have = new Map((await Inventory.find({ product: { $in: [...need.keys()] }, store: storeId }).select('product currentStock').lean())
-      .map((i) => [String(i.product), i.currentStock || 0]));
-    for (const [id, qty] of need) {
-      const avail = have.get(id) || 0;
-      if (avail + 1e-9 < qty) {
-        const l = stockLines.find((x) => String(x.product) === id).ref;
-        const short = units.get(l.baseUnit)?.short || l.baseUnit;
-        throw new ApiError(400, avail > 0 ? `Only ${round(avail, 3)} ${short} of ${l.productName} in stock (bill needs ${round(qty, 3)} ${short}).` : `${l.productName} is out of stock.`);
-      }
+  // Every line takes stock (in the product's base unit). Check it with a clear message first - an edited bill
+  // can use the stock its old version took - then take it atomically: reserveStock never lets stock go below zero.
+  const stockLines = lines.map((l) => ({ product: l.product, brand: l.brand, brandName: l.brandName, quantity: l.baseQty, productName: l.productName, ref: l }));
+  const store = await mainStoreId();
+  const need = new Map();
+  for (const l of stockLines) need.set(String(l.product), round((need.get(String(l.product)) || 0) + l.quantity, 6));
+  const back = new Map();
+  for (const l of old?.items || []) if (l.baseQty > 0) back.set(String(l.product), round((back.get(String(l.product)) || 0) + l.baseQty, 6));
+  const have = new Map((await Inventory.find({ product: { $in: [...need.keys()] }, store }).select('product currentStock').lean())
+    .map((i) => [String(i.product), i.currentStock || 0]));
+  for (const [id, qty] of need) {
+    const avail = round((have.get(id) || 0) + (back.get(id) || 0), 6);
+    if (avail + 1e-9 < qty) {
+      const l = stockLines.find((x) => String(x.product) === id).ref;
+      const short = units.get(l.baseUnit)?.short || l.baseUnit;
+      throw new ApiError(400, avail > 0 ? `Only ${round(avail, 3)} ${short} of ${l.productName} in stock (bill needs ${round(qty, 3)} ${short}).` : `${l.productName} is out of stock. Enter its purchase first.`);
     }
   }
-  const undo = stockLines.length ? await reserveStock(stockLines) : async () => {};
+  if (old) await cancelSaleDoc(req, old, { note: 'Bill edited - old bill cancelled' });
+  let undo;
+  try {
+    undo = await reserveStock(stockLines);
+  } catch (err) {
+    if (old) throw new ApiError(err.statusCode || 400, `${err.message} The old bill ${old.invoiceNumber} was cancelled - bill the items again.`);
+    throw err;
+  }
   for (const l of stockLines) if (l.batch) l.ref.batch = l.batch;
-  const store = await mainStoreId();
   let sale;
   try {
     sale = await Sale.create({
       invoiceNumber: await generateDocNumber('sale'), store, items: lines, billType: 'simple', customer: customerDoc?._id,
-      subtotal: sum('grossAmount'), discount: sum('discountAmount'), taxableAmount: taxableTotal, cgst: sum('cgst'), sgst: sum('sgst'), igst: sum('igst'),
+      subtotal: sum('grossAmount'), discount: sum('discountAmount'), billDiscount, taxableAmount: taxableTotal, cgst: sum('cgst'), sgst: sum('sgst'), igst: sum('igst'),
       taxAmount: taxTotal, roundOff: 0, grandTotal: total, isInterState: interState,
       amountPaid: received,
       payments: [...(received > 0 ? [{ method: paymentMethod, amount: received }] : []), ...(credit > 0 ? [{ method: 'credit', amount: credit }] : [])],
-      creditAmount: credit, amountDue: credit,
+      creditAmount: credit, amountDue: credit, replaces: old?._id,
       status: 'completed', cashier: req.user._id, clientRequestId,
+      ...(billDate ? { createdAt: billDate } : {}), // imported bills keep their bill date
     });
   } catch (err) {
     await undo();
     if (err.code === 11000 && clientRequestId) {
       const first = await Sale.findOne({ clientRequestId });
-      if (first) return res.json({ success: true, data: first, duplicate: true });
+      if (first) return { sale: first, duplicate: true };
     }
     throw err;
   }
+  if (old) await Sale.updateOne({ _id: old._id }, { $set: { replacedBy: sale._id } });
   for (const line of stockLines) {
     await recordInventoryTransaction({
       product: line.product, batch: line.batch, quantity: -line.quantity, type: 'sale',
@@ -614,8 +667,14 @@ export const createSimpleBill = catchAsync(async (req, res) => {
       narration: `GST on ${sale.invoiceNumber}`, referenceType: 'Sale', referenceId: sale._id, userId: req.user._id,
     });
   }
-  await recordAudit({ req, action: 'sale.create', entity: 'Sale', entityId: sale._id, newValue: { invoiceNumber: sale.invoiceNumber, grandTotal: total, billType: 'simple' } });
-  res.status(201).json({ success: true, data: sale });
+  await recordAudit({ req, action: old ? 'sale.edit' : 'sale.create', entity: 'Sale', entityId: sale._id, newValue: { invoiceNumber: sale.invoiceNumber, grandTotal: total, billType: 'simple', ...(old ? { replaces: old.invoiceNumber } : {}) } });
+  return { sale, message: old ? `Bill updated: saved as ${sale.invoiceNumber}, ${old.invoiceNumber} cancelled.` : undefined };
+}
+
+export const createSimpleBill = catchAsync(async (req, res) => {
+  const { sale, duplicate, message } = await createSimpleBillDoc(req, req.body || {});
+  if (duplicate) return res.json({ success: true, data: sale, duplicate: true });
+  res.status(201).json({ success: true, data: sale, ...(message ? { message } : {}) });
 });
 
 // ---------- Sales Returns ----------

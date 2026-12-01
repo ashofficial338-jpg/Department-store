@@ -2,9 +2,14 @@ import { Router } from 'express';
 import {
   createPurchase, listPurchases, getPurchase, approvePurchase, receiveGoods, payVendor,
   updatePurchase, cancelPurchase, quickProduct, quickBrand,
-  createPurchaseInvoice, listPurchaseInvoices, getPurchaseInvoice, payPurchaseInvoice,
-  createPurchaseReturn, listPurchaseReturns, getPurchaseReturn,
+  listPurchaseInvoices, getPurchaseInvoice, payPurchaseInvoice,
+  listPurchaseReturns, getPurchaseReturn,
 } from '../controllers/purchaseController.js';
+import {
+  createPurchaseEntry, updatePurchaseEntry, cancelPurchaseEntry, returnPurchaseEntry,
+  createInvoice, updateInvoice, createReturn, cancelReturn,
+} from '../controllers/purchaseEntryController.js';
+import { printPurchaseDoc } from '../controllers/purchaseDocController.js';
 import { protect, requirePermission, adminOnly } from '../middleware/auth.js';
 
 const router = Router();
@@ -18,10 +23,21 @@ router.get('/invoices', requirePermission('purchasing', 'dc'), listPurchaseInvoi
 router.get('/invoices/:id', requirePermission('purchasing', 'dc'), getPurchaseInvoice);
 router.get('/returns', requirePermission('purchasing', 'dc'), listPurchaseReturns);
 router.get('/returns/:id', requirePermission('purchasing', 'dc'), getPurchaseReturn);
+// Printable A4 PDF of a PO, invoice, return or extra purchase (inline; ?download=1 to save).
+router.get('/print/:kind/:id', requirePermission('purchasing', 'dc', 'reports'), printPurchaseDoc);
 router.use(requirePermission('purchasing'));
 
-router.post('/invoices', createPurchaseInvoice);
-router.post('/returns', createPurchaseReturn);
+// One-step Purchase Entry (order + invoice + inward DC together; stock and supplier balance update at once).
+router.post('/entry', createPurchaseEntry);
+router.put('/entry/:id', adminOnly, updatePurchaseEntry);
+router.post('/entry/:id/cancel', adminOnly, cancelPurchaseEntry);
+router.post('/entry/:id/return', returnPurchaseEntry);
+// Confirming an invoice adds its goods to stock; confirming a return takes them out (unless asked to wait for a DC).
+router.post('/invoices', createInvoice);
+router.put('/invoices/:id', adminOnly, updateInvoice);
+router.post('/invoices/:id/cancel', adminOnly, cancelPurchaseEntry);
+router.post('/returns', createReturn);
+router.post('/returns/:id/cancel', adminOnly, cancelReturn);
 router.get('/', listPurchases);
 router.get('/:id', getPurchase);
 router.post('/', createPurchase);

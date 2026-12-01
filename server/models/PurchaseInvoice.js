@@ -12,7 +12,9 @@ const invoiceItemSchema = new mongoose.Schema(
     baseUnit: { type: String, trim: true },
     baseFactor: { type: Number, default: 1 },
     decimal: { type: Boolean, default: false }, // quantity may have decimals (weight / volume / length)
-    unitPrice: { type: Number, required: true, min: 0 },
+    unitPrice: { type: Number, required: true, min: 0 }, // rate per unit after the line discount
+    listPrice: { type: Number },
+    discountPercent: { type: Number, default: 0 },
     gstRate: { type: Number, default: 0 },
     taxableAmount: Number,
     taxAmount: Number,
@@ -62,6 +64,12 @@ const purchaseInvoiceSchema = new mongoose.Schema(
       default: 'pending_receipt',
     },
     notes: String,
+    // 'entry' = made on the one-step Purchase Entry screen; such a purchase can be edited / cancelled there.
+    entryType: { type: String, enum: ['invoice', 'entry'], default: 'invoice' },
+    replacedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'PurchaseInvoice' }, // set when an edit re-posted it
+    replaces: { type: mongoose.Schema.Types.ObjectId, ref: 'PurchaseInvoice' },
+    cancelledAt: Date,
+    cancelledBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
   },
   { timestamps: true }

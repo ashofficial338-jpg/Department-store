@@ -71,16 +71,13 @@ test('VEN-01b common typing formats are accepted; errors name the field', async 
   await Vendor.deleteOne({ _id: r.body.data._id });
 });
 
-test('VEN-02 unverified vendors: a PO stays a draft until the vendor is verified; not offered as verified', async () => {
-  // New / unknown suppliers can be ordered from (user decision 2026-11-22), but only as a draft.
+test('VEN-02 unverified vendors can be bought from (verification is a badge only); not offered as verified', async () => {
+  // User decision 2026-12-01: any active, non-rejected supplier works; verification stays a status badge.
   const po = await api('POST', '/purchases', { token: admin, body: { vendor: V._id, items: [{ product: P._id, quantity: 1, unitPrice: 10 }] } });
   assert.equal(po.status, 201, JSON.stringify(po.body));
-  assert.equal(po.body.data.status, 'draft');
-  assert.match(po.body.notice, /waiting for verification/);
-  const approve = await api('POST', `/purchases/${po.body.data._id}/approve`, { token: admin });
-  assert.equal(approve.status, 400);
-  assert.match(approve.body.message, /Pending Verification/);
-  await api('DELETE', `/purchases/${po.body.data._id}`, { token: admin }); // tidy up: cancel the draft
+  assert.equal(po.body.data.status, 'approved');
+  assert.equal(po.body.notice, undefined);
+  await api('DELETE', `/purchases/${po.body.data._id}`, { token: admin }); // tidy up
   const all = await api('GET', '/vendors/all?verified=true', { token: pm });
   assert.ok(!all.body.data.some((v) => v._id === V._id));
 });
@@ -149,9 +146,13 @@ test('VEN-05 verified vendor can be used for POs; changing GSTIN / bank sends it
   assert.equal(big.body.data.verificationStatus, 'pending', 'bank change needs re-verification');
   const pay = await api('POST', `/purchases/${po.body.data._id}/approve`, { token: admin });
   assert.equal(pay.status, 400, 'PO already approved or vendor unverified');
-  const inv = await api('POST', '/purchases/invoices', { token: admin, body: { purchaseId: po.body.data._id, items: [{ product: P._id, quantity: 1 }] } });
-  assert.equal(inv.status, 400);
-  assert.match(inv.body.message, /Pending Verification/, 'invoice blocked for unverified vendor');
+  const inv = await api('POST', '/purchases/invoices', { token: admin, body: { receiveNow: false, purchaseId: po.body.data._id, items: [{ product: P._id, quantity: 1 }] } });
+  assert.equal(inv.status, 201, 'pending verification no longer blocks invoicing (badge only)');
+  const { default: VendorModel } = await import('../models/Vendor.js');
+  await VendorModel.updateOne({ _id: V._id }, { $set: { verificationStatus: 'rejected' } });
+  const po2 = await api('POST', '/purchases', { token: admin, body: { vendor: V._id, items: [{ product: P._id, quantity: 1, unitPrice: 10 }] } });
+  assert.equal(po2.status, 400, 'a rejected vendor is still blocked');
+  await VendorModel.updateOne({ _id: V._id }, { $set: { verificationStatus: 'pending' } });
 });
 
 test('VEN-06 list: search, status filter, sorting, summary counts; cashiers cannot see vendors', async () => {

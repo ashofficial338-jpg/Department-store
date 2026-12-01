@@ -39,6 +39,8 @@ const InwardDC = lazy(() => import('./pages/dc/InwardDC.jsx'));
 const OutwardDC = lazy(() => import('./pages/dc/OutwardDC.jsx'));
 const DCHistory = lazy(() => import('./pages/dc/DCHistory.jsx'));
 
+const PurchaseEntry = lazy(() => import('./pages/purchasing/PurchaseEntry.jsx'));
+const PurchaseStockReports = lazy(() => import('./pages/reports/PurchaseStockReports.jsx'));
 const PurchaseOrders = lazy(() => import('./pages/purchasing/PurchaseOrders.jsx'));
 const PurchaseInvoices = lazy(() => import('./pages/purchasing/PurchaseInvoices.jsx'));
 const PurchaseReturns = lazy(() => import('./pages/purchasing/PurchaseReturns.jsx'));
@@ -61,7 +63,6 @@ const CustomerMaster = lazy(() => import('./pages/customers/CustomerMaster.jsx')
 const Ledgers = lazy(() => import('./pages/finance/Ledgers.jsx'));
 const ProductEditor = lazy(() => import('./pages/products/ProductEditor.jsx'));
 const ProductView = lazy(() => import('./pages/products/ProductView.jsx'));
-const Units = lazy(() => import('./pages/products/Units.jsx'));
 const MandatoryFields = lazy(() => import('./pages/settings/MandatoryFields.jsx'));
 
 const UsersSettings = lazy(() => import('./pages/settings/UsersSettings.jsx'));
@@ -116,7 +117,8 @@ export default function App() {
             <Route path="/products" element={<RequirePermission any={['products']}><ProductMaster /></RequirePermission>} />
             <Route path="/products/new" element={<RequirePermission any={['products']}><ProductEditor /></RequirePermission>} />
             <Route path="/products/:id/edit" element={<RequirePermission any={['products']}><ProductEditor /></RequirePermission>} />
-            <Route path="/products/units" element={<RequirePermission any={['products', 'purchasing', 'pos', 'sales']}><Units /></RequirePermission>} />
+            {/* Units (UOM) page removed 2026-12-01 at the user's request; units themselves still work. */}
+            <Route path="/products/units" element={<Navigate to="/products" replace />} />
             <Route path="/products/categories" element={<RequirePermission any={['products']}><Categories /></RequirePermission>} />
             <Route path="/products/brands" element={<RequirePermission any={['products']}><Brands /></RequirePermission>} />
             <Route path="/products/from-image" element={<RequirePermission any={['products']}><ProductFromImage /></RequirePermission>} />
@@ -136,6 +138,10 @@ export default function App() {
             <Route path="/dc/outward" element={<RequirePermission any={['dc']}><OutwardDC /></RequirePermission>} />
             <Route path="/dc/history" element={<RequirePermission any={['dc']}><DCHistory /></RequirePermission>} />
 
+            {/* Extra Purchase removed 2026-12-01: Excel import/export is on Purchase Entry, Billing and Stock Adjustment. */}
+            <Route path="/purchasing/extra" element={<Navigate to="/purchasing/entry" replace />} />
+            <Route path="/reports/purchase-stock" element={<RequirePermission any={['purchasing', 'reports', 'inventory']}><PurchaseStockReports /></RequirePermission>} />
+            <Route path="/purchasing/entry" element={<RequirePermission any={['purchasing']}><PurchaseEntry /></RequirePermission>} />
             <Route path="/purchasing/orders" element={<RequirePermission any={['purchasing']}><PurchaseOrders /></RequirePermission>} />
             <Route path="/purchasing/invoices" element={<RequirePermission any={['purchasing']}><PurchaseInvoices /></RequirePermission>} />
             <Route path="/purchasing/returns" element={<RequirePermission any={['purchasing']}><PurchaseReturns /></RequirePermission>} />

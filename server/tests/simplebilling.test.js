@@ -1,7 +1,7 @@
 // Product Master name list + simple Billing (quantity in g / kg, rate per kg). Runs on the QA DB.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { start, stop, api, tokenFor, USERS, stockOf } from './helpers.js';
+import { start, stop, api, tokenFor, USERS, stockOf, verifiedVendor } from './helpers.js';
 import Product from '../models/Product.js';
 import LedgerEntry from '../models/LedgerEntry.js';
 import Settings from '../models/Settings.js';
@@ -35,13 +35,18 @@ test('SB-01 a product needs only a name; names are unique (case-insensitive) and
   assert.ok(names.body.data.some((p) => p.name === `QA Toor Dal ${tag}`), 'billing dropdown sees the list');
 });
 
-test('SB-02 bill amount = quantity in kg x rate per kg; total = sum; no stock change', async () => {
+test('SB-02 bill amount = quantity in kg x rate per kg; total = sum; stock taken and given back on cancel', async () => {
+  // Name-only products are bought first: the first purchase in kg makes them kg products.
+  const vendor = await verifiedVendor();
+  const buy = await api('POST', '/purchases/entry', { token: admin, body: { vendor, items: [{ product: P._id, quantity: 10, unit: 'kg', rate: 40 }, { product: Q._id, quantity: 10, unit: 'kg', rate: 90 }] } });
+  assert.equal(buy.status, 201, JSON.stringify(buy.body));
   const before = await stockOf(P._id);
+  assert.equal(before, 10);
   const body = {
     items: [
-      { product: P._id, quantity: 500, unit: 'g', rate: 60 }, // 0.5 kg x 60 = 30
-      { product: Q._id, quantity: 1.25, unit: 'kg', rate: 120 }, // 150
-      { product: P._id, quantity: 333, unit: 'g', rate: 47.5 }, // 15.8175 -> 15.82
+      { product: P._id, quantity: 500, unit: 'g', rate: 60, rateUnit: 'kg' }, // 0.5 kg x 60 = 30
+      { product: Q._id, quantity: 1.25, unit: 'kg', rate: 120, rateUnit: 'kg' }, // 150
+      { product: P._id, quantity: 333, unit: 'g', rate: 47.5, rateUnit: 'kg' }, // 15.8175 -> 15.82
     ],
     paymentMethod: 'upi',
     clientRequestId: `qa-sb-${tag}`,
@@ -54,7 +59,7 @@ test('SB-02 bill amount = quantity in kg x rate per kg; total = sum; no stock ch
   assert.equal(sale.billType, 'simple');
   assert.equal(sale.items[0].unit, 'g');
   assert.equal(sale.items[0].quantityKg, 0.5);
-  assert.equal(await stockOf(P._id), before, 'simple bills do not touch stock');
+  assert.equal(await stockOf(P._id), 9.167, 'every bill line takes stock: 10 - 0.833 kg');
 
   const again = await api('POST', '/sales/simple', { token: cashier, body });
   assert.equal(again.status, 200, 'same request id -> same bill, not a second one');
@@ -65,7 +70,7 @@ test('SB-02 bill amount = quantity in kg x rate per kg; total = sum; no stock ch
 
   const cancel = await api('POST', `/sales/${sale._id}/cancel`, { token: admin });
   assert.equal(cancel.status, 200, JSON.stringify(cancel.body));
-  assert.equal(await stockOf(P._id), before, 'cancel gives no stock back');
+  assert.equal(await stockOf(P._id), before, 'cancel gives the stock back');
 });
 
 test('SB-04 GST from Pricing & GST: per-product %, Intra-State = CGST + SGST, Inter-State = IGST', async () => {

@@ -43,6 +43,9 @@ test('FR-02 records save with only the essential fields', async () => {
   assert.equal(p.status, 201);
   const exp = await api('POST', '/expenses', { token: admin, body: { amount: 50 } });
   assert.equal(exp.status, 201, `expense without description: ${JSON.stringify(exp.body)}`);
+  // Purchase Entry with only supplier + product + quantity (+ unit) brings the stock in.
+  const buy = await api('POST', '/purchases/entry', { token: admin, body: { vendor: v.body.data._id, items: [{ product: p.body.data._id, quantity: 5, unit: 'kg' }] } });
+  assert.equal(buy.status, 201, `purchase entry with essentials only: ${JSON.stringify(buy.body)}`);
   const bill = await api('POST', '/sales/simple', { token: cashier, body: { items: [{ product: p.body.data._id, quantity: 1, unit: 'kg', rate: 40 }], amountReceived: 0, newCustomer: { name: `QA Credit NoPhone ${tag}` } } });
   assert.equal(bill.status, 201, `credit bill to a customer without mobile: ${JSON.stringify(bill.body)}`);
   const again = await api('POST', '/sales/simple', { token: cashier, body: { items: [{ product: p.body.data._id, quantity: 1, unit: 'kg', rate: 40 }], amountReceived: 0, newCustomer: { name: `qa credit nophone ${tag}` } } });

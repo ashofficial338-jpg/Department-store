@@ -12,7 +12,8 @@ const inventoryTransactionSchema = new mongoose.Schema(
       enum: [
         'purchase_receipt', 'sale', 'sale_return', 'purchase_return',
         'stock_adjustment', 'stock_transfer_out', 'stock_transfer_in',
-        'inward_dc', 'outward_dc', 'opening_stock', 'damage', 'expiry_writeoff',
+        'inward_dc', 'outward_dc', 'opening_stock', 'damage', 'expiry_writeoff', 'purchase_cancel',
+        'extra_purchase', 'extra_purchase_cancel', 'purchase_return_cancel',
       ],
     },
     source: { type: mongoose.Schema.Types.ObjectId, refPath: 'sourceModel' },

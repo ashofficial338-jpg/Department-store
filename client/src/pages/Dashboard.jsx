@@ -23,12 +23,12 @@ import HorizontalBarChart from '../charts/HorizontalBarChart.jsx';
 
 const QUICK_ACTIONS = [
   { label: 'New Bill', hint: 'F2', to: '/pos', icon: ShoppingCart, module: 'pos', primary: true },
+  { label: 'Purchase Entry', to: '/purchasing/entry', icon: ClipboardList, module: 'purchasing', primary: true },
   { label: 'Data Entry', to: '/data-entry', icon: FilePlus2, module: 'dashboard' },
   { label: 'ITR Analysis', to: '/analytics/itr', icon: RefreshCw, module: 'dashboard.inventory' },
   { label: 'Products', to: '/products', icon: PackagePlus, module: 'products' },
   { label: 'Sales Return', to: '/sales/returns', icon: Undo2, module: 'sales' },
   { label: 'Low Stock', to: '/inventory/low-stock', icon: AlertTriangle, module: 'inventory' },
-  { label: 'Purchase Order', to: '/purchasing/orders', icon: ClipboardList, module: 'purchasing' },
   { label: 'Expenses', to: '/finance/expenses', icon: Receipt, module: 'finance' },
   { label: 'Reports', to: '/reports', icon: FileBarChart, module: 'reports' },
 ];

@@ -100,7 +100,7 @@ export function InwardDC() {
 
   return (
     <div>
-      <PageHeader title="Inward DC" crumbs={[{ label: 'DC Management' }, { label: 'Inward DC' }]} actions={<Button onClick={() => setCreateOpen(true)}>New Inward DC</Button>} />
+      <PageHeader title="Inward DC" crumbs={[{ label: 'Advanced' }, { label: 'Inward DC' }]} actions={<Button onClick={() => setCreateOpen(true)}>New Inward DC</Button>} />
 
       <DataTable
         loading={loading}

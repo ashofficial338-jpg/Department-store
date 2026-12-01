@@ -11,7 +11,9 @@ const purchaseItemSchema = new mongoose.Schema(
     baseUnit: { type: String, trim: true },
     baseFactor: { type: Number, default: 1 },
     decimal: { type: Boolean, default: false }, // quantity may have decimals (weight / volume / length)
-    unitPrice: { type: Number, required: true },
+    unitPrice: { type: Number, required: true }, // rate per unit after the line discount
+    listPrice: { type: Number }, // rate typed on Purchase Entry before the discount
+    discountPercent: { type: Number, default: 0 },
     gstRate: { type: Number, default: 0 },
     manufacturingDate: Date,
     expiryDate: Date,
@@ -48,6 +50,8 @@ const purchaseSchema = new mongoose.Schema(
       default: 'draft',
     },
     invoiceNumber: { type: String }, // vendor's invoice number
+    // 'entry' = made on the one-step Purchase Entry screen (order, invoice and inward DC created together).
+    entryType: { type: String, enum: ['order', 'entry'], default: 'order' },
     orderedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     approvedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     approvedAt: { type: Date },

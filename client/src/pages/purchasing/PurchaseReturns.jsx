@@ -6,11 +6,18 @@ import { PageHeader, DataTable, Button, Modal, Input, SearchBox, StatusBadge } f
 import { purchaseService } from '../../services/index.js';
 import { formatCurrency, formatDate } from '../../utils/format.js';
 import { lineKey, lineRef, lineLabel } from '../../utils/lines.js';
+import { PrintButton } from '../../components/DocumentPreview.jsx';
+import { useAuth } from '../../context/AuthContext.jsx';
+import { isAdmin } from '../../utils/permissions.js';
 
-// Purchase Return: raised against the original Purchase Invoice. It does not change stock - the goods
-// leave when an Outward DC against the return is submitted.
+// Purchase Return: raised against the original Purchase Invoice. Confirming it takes the goods out of stock at
+// once and reduces the supplier balance ("send later" = an Outward DC does it, as before). Admins can cancel a
+// return: stock and supplier balance are restored.
+const RETURN_STATUS = { dispatched: 'Sent back', pending_dispatch: 'Pending dispatch', partially_dispatched: 'Partly sent', cancelled: 'Cancelled' };
 export function PurchaseReturns() {
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const [dispatchNow, setDispatchNow] = useState(true);
   const [params, setParams] = useSearchParams();
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -51,6 +58,15 @@ export function PurchaseReturns() {
     } catch (err) { toast.error(err.message); }
   }
 
+  async function cancelReturn(r) {
+    if (!window.confirm(`Cancel return ${r.returnNumber}? The goods come back into stock and the supplier balance is restored.`)) return;
+    try {
+      const res = await purchaseService.cancelReturn(r._id);
+      toast.success(res.message);
+      load();
+    } catch (err) { toast.error(err.message); }
+  }
+
   function close() { setCreateOpen(false); setSelected(null); setSearch(''); setReason(''); }
 
   async function handleSubmit(e) {
@@ -61,8 +77,9 @@ export function PurchaseReturns() {
     if (!items.length) { toast.error('Enter a return quantity for at least one item.'); return; }
     setSaving(true);
     try {
-      await purchaseService.createReturn({ purchaseInvoiceId: selected._id, items });
-      toast.success('Purchase return saved. Send the goods back on an Outward DC to reduce stock.');
+      const res = await purchaseService.createReturn({ purchaseInvoiceId: selected._id, items, dispatchNow });
+      if (res.warning) toast(res.warning, { icon: '⚠️', duration: 8000 });
+      else toast.success(dispatchNow ? `Return ${res.data.returnNumber} saved - stock and supplier balance reduced.` : 'Purchase return saved. Send the goods back on an Outward DC to reduce stock.');
       close();
       load();
     } catch (err) { toast.error(err.message); } finally { setSaving(false); }
@@ -83,13 +100,19 @@ export function PurchaseReturns() {
           { key: 'vendor', header: 'Vendor', render: (r) => <VendorName vendor={r.vendor} /> },
           { key: 'createdAt', header: 'Date', render: (r) => formatDate(r.createdAt) },
           { key: 'totalAmount', header: 'Amount', render: (r) => formatCurrency(r.totalAmount) },
-          { key: 'status', header: 'Status', render: (r) => (r.status ? <StatusBadge status={r.status} /> : <StatusBadge status="completed" />) },
-          { key: 'actions', header: '', render: (r) => ['pending_dispatch', 'partially_dispatched'].includes(r.status) && <Button size="sm" variant="outline" onClick={(e) => { e.stopPropagation(); navigate(`/dc/outward?return=${r._id}`); }}>Outward DC</Button> },
+          { key: 'status', header: 'Status', render: (r) => <StatusBadge status={r.status === 'dispatched' ? 'completed' : (r.status || 'completed')} label={RETURN_STATUS[r.status]} /> },
+          { key: 'actions', header: '', render: (r) => (
+            <div className="flex gap-1.5 justify-end">
+              <PrintButton kind="return" id={r._id} title={`Purchase Return ${r.returnNumber}`} label="Print" />
+              {['pending_dispatch', 'partially_dispatched'].includes(r.status) && <Button size="sm" variant="outline" onClick={(e) => { e.stopPropagation(); navigate(`/dc/outward?return=${r._id}`); }}>Outward DC</Button>}
+              {isAdmin(user) && r.status !== 'cancelled' && <Button size="sm" variant="outline" onClick={(e) => { e.stopPropagation(); cancelReturn(r); }}>Cancel</Button>}
+            </div>
+          ) },
         ]}
       />
 
       <Modal open={createOpen} onClose={close} title="New Purchase Return" size="lg"
-        footer={selected && <><Button variant="outline" onClick={() => setSelected(null)}>Change Invoice</Button><Button type="submit" form="pr-form" loading={saving}>Submit Return</Button></>}
+        footer={selected && <><Button variant="outline" onClick={() => setSelected(null)}>Change Invoice</Button><Button type="submit" form="pr-form" loading={saving}>Confirm Return</Button></>}
       >
         {!selected ? (
           <div>
@@ -131,7 +154,10 @@ export function PurchaseReturns() {
               </tbody>
             </table>
             <Input label="Reason" value={reason} onChange={(e) => setReason(e.target.value)} />
-            <p className="text-xs" style={{ color: 'var(--text-muted)' }}>The return does not change stock. Stock is reduced when the Outward DC for this return is submitted.</p>
+            <label className="flex items-start gap-2 text-sm">
+              <input type="checkbox" className="mt-0.5" checked={dispatchNow} onChange={(e) => setDispatchNow(e.target.checked)} />
+              <span>Goods sent back now - reduce stock on confirm <span className="block text-xs" style={{ color: 'var(--text-muted)' }}>Untick to send them later on an Outward DC (Advanced).</span></span>
+            </label>
           </form>
         )}
       </Modal>

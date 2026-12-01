@@ -34,6 +34,25 @@ export function SystemSettings() {
           <Input label="GSTIN" value={form.gstin} onChange={(e) => setForm((s) => ({ ...s, gstin: e.target.value }))} />
           <Input label="PAN" value={form.pan} onChange={(e) => setForm((s) => ({ ...s, pan: e.target.value }))} />
         </div>
+        <div>
+          <span className="block text-xs font-medium mb-1.5" style={{ color: 'var(--text-secondary)' }}>Company logo (printed on Purchase Order / Invoice / Return PDFs)</span>
+          <div className="flex items-center gap-3">
+            {form.logo ? <img src={form.logo} alt="Company logo" className="h-14 w-14 object-contain rounded border" style={{ borderColor: 'var(--border-subtle)' }} /> : <div className="h-14 w-14 rounded border flex items-center justify-center text-xs" style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}>None</div>}
+            <label className="px-3 h-9 inline-flex items-center rounded-lg border text-sm cursor-pointer" style={{ borderColor: 'var(--border-subtle)' }}>
+              Choose PNG / JPG
+              <input type="file" accept="image/png,image/jpeg" className="hidden" onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (!file) return;
+                if (file.size > 500 * 1024) { toast.error('The logo must be 500 KB or smaller.'); return; }
+                const reader = new FileReader();
+                reader.onload = () => setForm((s) => ({ ...s, logo: String(reader.result) }));
+                reader.readAsDataURL(file);
+              }} />
+            </label>
+            {form.logo && <button type="button" className="text-xs underline" onClick={() => setForm((s) => ({ ...s, logo: '' }))}>Remove</button>}
+          </div>
+        </div>
 
         <h3 className="font-display text-base font-semibold pt-2">Regional Settings</h3>
         <div className="grid grid-cols-2 gap-4">

@@ -190,7 +190,7 @@ async function vendorLedgerRows(vendorId) {
   const id = oid(vendorId);
   const [invoices, returns, payments, legacy] = await Promise.all([
     PurchaseInvoice.find({ vendor: id, status: { $ne: 'cancelled' } }).select('invoiceNumber vendorInvoiceNumber poNumber invoiceDate createdAt grandTotal').lean(),
-    PurchaseReturn.find({ vendor: id }).select('returnNumber invoiceNumber createdAt totalAmount').lean(),
+    PurchaseReturn.find({ vendor: id, status: { $ne: 'cancelled' } }).select('returnNumber invoiceNumber createdAt totalAmount').lean(),
     Payment.find({ party: id, partyModel: 'Vendor', direction: 'outgoing' }).select('voucherNumber referenceNumber method amount paymentDate createdAt').lean(),
     // Orders from before Purchase Invoices existed: their full value was payable.
     Purchase.find({ vendor: id, invoicedAmount: { $exists: false }, status: { $in: PAYABLE_STATUSES } }).select('poNumber createdAt grandTotal amountPaid').lean(),

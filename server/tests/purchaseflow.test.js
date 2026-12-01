@@ -34,7 +34,7 @@ test('PF-01 a draft PO is saved, cannot be invoiced until approved, and never ch
   assert.equal(po.status, 201, JSON.stringify(po.body));
   assert.equal(po.body.data.status, 'draft');
   s.po = po.body.data;
-  const early = await api('POST', '/purchases/invoices', { token: admin, body: { purchaseId: s.po._id, items: [{ product: P._id, quantity: 1 }] } });
+  const early = await api('POST', '/purchases/invoices', { token: admin, body: { receiveNow: false, purchaseId: s.po._id, items: [{ product: P._id, quantity: 1 }] } });
   assert.equal(early.status, 400);
   const ok = await api('POST', `/purchases/${s.po._id}/approve`, { token: admin });
   assert.equal(ok.status, 200, JSON.stringify(ok.body));
@@ -45,17 +45,17 @@ test('PF-01 a draft PO is saved, cannot be invoiced until approved, and never ch
 });
 
 test('PF-02 partial invoice fetches the PO rates, blocks over-invoicing, and does not change stock', async () => {
-  const over = await api('POST', '/purchases/invoices', { token: admin, body: { purchaseId: s.po._id, items: [{ product: P._id, quantity: 11 }] } });
+  const over = await api('POST', '/purchases/invoices', { token: admin, body: { receiveNow: false, purchaseId: s.po._id, items: [{ product: P._id, quantity: 11 }] } });
   assert.equal(over.status, 400, 'beyond ordered without permission');
-  const inv = await api('POST', '/purchases/invoices', { token: admin, body: { purchaseId: s.po._id, vendorInvoiceNumber: `V-${P.sku}`, items: [{ product: P._id, quantity: 6 }] } });
+  const inv = await api('POST', '/purchases/invoices', { token: admin, body: { receiveNow: false, purchaseId: s.po._id, vendorInvoiceNumber: `V-${P.sku}`, items: [{ product: P._id, quantity: 6 }] } });
   assert.equal(inv.status, 201, JSON.stringify(inv.body));
   s.invoice = inv.body.data;
   assert.equal(s.invoice.items[0].unitPrice, 20, 'rate from the PO');
   assert.equal(s.invoice.grandTotal, 126, '6 x 20 + 5% GST');
   assert.equal(String(s.invoice.purchase), String(s.po._id), 'linked to the PO');
-  const dup = await api('POST', '/purchases/invoices', { token: admin, body: { purchaseId: s.po._id, vendorInvoiceNumber: `V-${P.sku}`, items: [{ product: P._id, quantity: 1 }] } });
+  const dup = await api('POST', '/purchases/invoices', { token: admin, body: { receiveNow: false, purchaseId: s.po._id, vendorInvoiceNumber: `V-${P.sku}`, items: [{ product: P._id, quantity: 1 }] } });
   assert.equal(dup.status, 400, 'same vendor invoice number twice');
-  const more = await api('POST', '/purchases/invoices', { token: admin, body: { purchaseId: s.po._id, items: [{ product: P._id, quantity: 5 }] } });
+  const more = await api('POST', '/purchases/invoices', { token: admin, body: { receiveNow: false, purchaseId: s.po._id, items: [{ product: P._id, quantity: 5 }] } });
   assert.equal(more.status, 400, 'only 4 left to invoice');
 
   const po = (await api('GET', `/purchases/${s.po._id}`, { token: admin })).body.data;
@@ -115,18 +115,18 @@ test('PF-04 inward DC adds stock only on submit, once, and never beyond the invo
 });
 
 test('PF-05 allowOverInvoice explicitly permits billing beyond the order', async () => {
-  const inv = await api('POST', '/purchases/invoices', { token: admin, body: { purchaseId: s.po._id, allowOverInvoice: true, items: [{ product: Q._id, quantity: 5 }] } });
+  const inv = await api('POST', '/purchases/invoices', { token: admin, body: { receiveNow: false, purchaseId: s.po._id, allowOverInvoice: true, items: [{ product: Q._id, quantity: 5 }] } });
   assert.equal(inv.status, 201, JSON.stringify(inv.body));
   assert.equal(await stockOf(Q._id), 0);
 });
 
 test('PF-06 purchase return does not move stock; outward DC takes it out once on submit', async () => {
-  const tooMany = await api('POST', '/purchases/returns', { token: admin, body: { purchaseInvoiceId: s.invoice._id, items: [{ product: P._id, quantity: 7 }] } });
+  const tooMany = await api('POST', '/purchases/returns', { token: admin, body: { dispatchNow: false, purchaseInvoiceId: s.invoice._id, items: [{ product: P._id, quantity: 7 }] } });
   assert.equal(tooMany.status, 400);
-  const oldStyle = await api('POST', '/purchases/returns', { token: admin, body: { purchaseId: s.po._id, items: [{ product: P._id, quantity: 1 }] } });
+  const oldStyle = await api('POST', '/purchases/returns', { token: admin, body: { dispatchNow: false, purchaseId: s.po._id, items: [{ product: P._id, quantity: 1 }] } });
   assert.equal(oldStyle.status, 400, 'return needs the purchase invoice');
 
-  const ret = await api('POST', '/purchases/returns', { token: admin, body: { purchaseInvoiceId: s.invoice._id, items: [{ product: P._id, quantity: 3, reason: 'damaged' }] } });
+  const ret = await api('POST', '/purchases/returns', { token: admin, body: { dispatchNow: false, purchaseInvoiceId: s.invoice._id, items: [{ product: P._id, quantity: 3, reason: 'damaged' }] } });
   assert.equal(ret.status, 201, JSON.stringify(ret.body));
   s.ret = ret.body.data;
   assert.equal(s.ret.status, 'pending_dispatch');

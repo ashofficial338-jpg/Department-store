@@ -18,7 +18,7 @@ export function DCHistory() {
 
   return (
     <div>
-      <PageHeader title="DC History" crumbs={[{ label: 'DC Management' }, { label: 'DC History' }]} />
+      <PageHeader title="DC History" crumbs={[{ label: 'Advanced' }, { label: 'DC History' }]} />
       <div className="flex gap-2 mb-4">
         {['inward', 'outward'].map((t) => (
           <button key={t} onClick={() => setTab(t)} className={`px-4 py-1.5 rounded-full text-xs font-medium capitalize ${tab === t ? 'bg-graphite-900 text-white' : 'border'}`} style={tab === t ? {} : { borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}>

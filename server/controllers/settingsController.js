@@ -45,6 +45,12 @@ export const updateSettings = catchAsync(async (req, res) => {
   if (req.body.gstType !== undefined && !['intra', 'inter'].includes(req.body.gstType)) {
     throw new ApiError(400, 'GST type must be Intra-State or Inter-State.');
   }
+  // Company logo (printed on Purchase Order / Invoice / Return PDFs): a PNG or JPEG data URL up to 500 KB, or '' to remove.
+  if (req.body.logo !== undefined && req.body.logo !== '') {
+    const m = /^data:image\/(png|jpe?g);base64,([A-Za-z0-9+/=]+)$/.exec(String(req.body.logo));
+    if (!m) throw new ApiError(400, 'The logo must be a PNG or JPG image.');
+    if ((m[2].length * 3) / 4 > 500 * 1024) throw new ApiError(400, 'The logo must be 500 KB or smaller.');
+  }
   Object.assign(settings, req.body);
   await settings.save();
   await recordAudit({ req, action: 'settings.update', entity: 'Settings', entityId: settings._id, newValue: req.body });

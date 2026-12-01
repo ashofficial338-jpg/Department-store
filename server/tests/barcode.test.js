@@ -43,11 +43,15 @@ test('BC-01 barcode is saved on the product, unique, and can be cleared', async 
   await Inventory.updateOne({ product: P._id, store }, { $set: { currentStock: 5 } }, { upsert: true });
 });
 
-test('BC-03 scanned pcs line: catalogue price, GST, stock taken; client rate ignored', async () => {
+test('BC-03 pcs line at catalogue price + loose line at a typed rate: GST, stock taken for both', async () => {
+  const store0 = await mainStoreId();
+  const { default: Product } = await import('../models/Product.js');
+  await Product.updateOne({ _id: L._id }, { $set: { sellingUnit: 'kg', baseUnit: 'kg' } });
+  await Inventory.updateOne({ product: L._id, store: store0 }, { $set: { currentStock: 2 } }, { upsert: true });
   const body = {
     items: [
-      { product: P._id, quantity: 2, unit: 'pcs', rate: 1 }, // rate is ignored -> 2 x 45 = 90, GST 18% = 16.20
-      { product: L._id, quantity: 500, unit: 'g', rate: 60 }, // loose line unchanged: 30, no stock
+      { product: P._id, quantity: 2, unit: 'pcs' }, // no rate typed -> catalogue 2 x 45 = 90, GST 18% = 16.20
+      { product: L._id, quantity: 500, unit: 'g', rate: 60, rateUnit: 'kg' }, // typed rate: 30, takes 0.5 kg
     ],
     paymentMethod: 'cash',
     clientRequestId: `qa-bc-${tag}`,
@@ -61,6 +65,7 @@ test('BC-03 scanned pcs line: catalogue price, GST, stock taken; client rate ign
   assert.equal(sale.items[0].taxAmount, 16.2);
   assert.equal(sale.grandTotal, 136.2);
   assert.equal(await stockOf(P._id), 3, 'stock 5 -> 3');
+  assert.equal(await stockOf(L._id), 1.5, 'loose stock 2 kg -> 1.5 kg');
 
   const again = await api('POST', '/sales/simple', { token: cashier, body });
   assert.equal(again.status, 200, 'retry returns the same bill');
@@ -69,6 +74,7 @@ test('BC-03 scanned pcs line: catalogue price, GST, stock taken; client rate ign
   const cancel = await api('POST', `/sales/${sale._id}/cancel`, { token: admin });
   assert.equal(cancel.status, 200, JSON.stringify(cancel.body));
   assert.equal(await stockOf(P._id), 5, 'cancel gives the pieces back');
+  assert.equal(await stockOf(L._id), 2, 'and the loose stock');
 });
 
 test('BC-04 not enough stock / fractions / no price are refused and nothing changes', async () => {

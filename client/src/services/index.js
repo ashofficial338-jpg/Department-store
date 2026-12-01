@@ -10,7 +10,7 @@ export const vendorService = {
   ...createResourceService('/vendors'),
   dashboard: (id) => api.get(`/vendors/${id}/dashboard`).then((r) => r.data),
   verified: () => api.get('/vendors/all', { params: { verified: true } }).then((r) => r.data),
-  // Purchase entry: verified suppliers plus new ones awaiting verification (their orders stay drafts).
+  // Purchase entry: verified suppliers plus new ones awaiting verification (verification is a badge only).
   forPurchase: () => api.get('/vendors/all', { params: { forPurchase: true } }).then((r) => r.data),
   // Add a supplier during purchase entry (name only; an existing supplier with the same name / mobile / GSTIN is re-used).
   quick: (payload) => api.post('/vendors/quick', payload).then((r) => r.data),
@@ -154,6 +154,47 @@ export const purchaseService = {
   getInvoice: (id) => api.get(`/purchases/invoices/${id}`).then((r) => r.data),
   createInvoice: (payload) => api.post('/purchases/invoices', payload).then((r) => r.data),
   payInvoice: (id, payload) => api.post(`/purchases/invoices/${id}/pay`, payload).then((r) => r.data),
+  // One-step Purchase Entry (order + bill + goods-in together).
+  createEntry: (payload) => api.post('/purchases/entry', payload).then((r) => r.data),
+  updateEntry: (id, payload) => api.put(`/purchases/entry/${id}`, payload).then((r) => r.data), // administrators only
+  cancelEntry: (id, payload) => api.post(`/purchases/entry/${id}/cancel`, payload).then((r) => r.data), // administrators only
+  returnEntry: (id, payload) => api.post(`/purchases/entry/${id}/return`, payload).then((r) => r.data),
+  // Advanced invoices / returns: confirm moves stock; administrators can correct or cancel (stock reversed).
+  updateInvoice: (id, payload) => api.put(`/purchases/invoices/${id}`, payload).then((r) => r.data),
+  cancelInvoice: (id, payload) => api.post(`/purchases/invoices/${id}/cancel`, payload).then((r) => r.data),
+  cancelReturn: (id, payload) => api.post(`/purchases/returns/${id}/cancel`, payload).then((r) => r.data),
+};
+
+// Printable PDFs (shown in DocumentPreview).
+export const docService = {
+  purchaseDoc: (kind, id) => api.get(`/purchases/print/${kind}/${id}`, { responseType: 'blob' }).then((r) => r.data),
+  pdf: (url, params) => api.get(url, { params: { ...params, format: 'pdf' }, responseType: 'blob' }).then((r) => r.data),
+};
+
+// Purchase & Stock reports (orders, invoices, returns, inward, stock, ledger, supplier, extra).
+export const purchaseReportService = {
+  get: (type, params) => api.get(`/purchase-reports/${type}`, { params }).then((r) => r.data),
+  download: (type, params, format) => api.get(`/purchase-reports/${type}`, { params: { ...params, format }, responseType: 'blob' }).then((r) => r.data),
+};
+
+// Excel Import / Export for Purchase, Sale and Stock Entry (kind = 'purchase' | 'sale' | 'stock').
+export const excelImportService = {
+  fields: (kind) => api.get(`/excel-import/${kind}/fields`).then((r) => r.data),
+  template: (kind) => api.get(`/excel-import/${kind}/template`, { responseType: 'blob' }).then((r) => r.data),
+  export: (kind, params) => api.get(`/excel-import/${kind}/export`, { params, responseType: 'blob', timeout: 120000 }).then((r) => r.data),
+  upload: (kind, file) => {
+    const form = new FormData();
+    form.append('file', file);
+    return api.post(`/excel-import/${kind}/upload`, form, { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 120000 }).then((r) => r.data);
+  },
+  check: (kind, rows) => api.post(`/excel-import/${kind}/check`, { rows }).then((r) => r.data),
+  confirm: (importId, rows) => api.post(`/excel-import/imports/${importId}/confirm`, { rows }, { timeout: 300000 }).then((r) => r.data),
+  cancelPreview: (importId) => api.delete(`/excel-import/imports/${importId}`).then((r) => r.data),
+  imports: (kind, params) => api.get(`/excel-import/${kind}/imports`, { params }).then((r) => r.data),
+  originalFile: (importId) => api.get(`/excel-import/imports/${importId}/file`, { responseType: 'blob' }).then((r) => r.data),
+  records: (kind, params) => api.get(`/excel-import/${kind}/records`, { params }).then((r) => r.data),
+  updateRecord: (id, payload) => api.put(`/excel-import/records/${id}`, payload, { timeout: 120000 }).then((r) => r.data),
+  discardRecord: (id) => api.post(`/excel-import/records/${id}/discard`).then((r) => r.data),
 };
 
 export const paymentService = {

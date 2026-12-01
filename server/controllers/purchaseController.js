@@ -24,7 +24,7 @@ import { unitMap, normCode, compatible, convert, productUnits, allowsDecimal, ro
 import { loadCustomUnits } from './productController.js';
 import { requireFields } from '../utils/fieldRules.js';
 
-function computeItemTotals(item) {
+export function computeItemTotals(item) {
   const taxableAmount = round2(item.quantity * item.unitPrice);
   const taxAmount = round2((taxableAmount * (item.gstRate || 0)) / 100);
   return { taxableAmount, taxAmount, totalAmount: round2(taxableAmount + taxAmount) };
@@ -44,7 +44,7 @@ function purchaseUnit(prod, requested, units) {
   return { unit, baseUnit, baseFactor: convert(1, unit, baseUnit, units, prod), decimal: allowsDecimal(units.get(unit)) };
 }
 
-async function buildPurchaseItems(items) {
+export async function buildPurchaseItems(items) {
   if (!Array.isArray(items) || !items.length) throw new ApiError(400, 'Add at least one item to the purchase order.');
   const computedItems = [];
   const seen = new Set();
@@ -63,6 +63,7 @@ async function buildPurchaseItems(items) {
     seen.add(key);
     const clean = {
       product: i.product, brand, batchNumber: i.batchNumber || undefined,
+      ...(i.listPrice !== undefined ? { listPrice: Number(i.listPrice), discountPercent: Number(i.discountPercent) || 0 } : {}),
       manufacturingDate: i.manufacturingDate || undefined, expiryDate: i.expiryDate || undefined,
       ...uom,
       quantity: round(positive(i.quantity, `Order quantity for ${prod.name}`, { integer: !uom.decimal, max: 1000000 }), 3),
@@ -78,7 +79,7 @@ async function buildPurchaseItems(items) {
 
 // A vendor that may be ordered from: verified, or pending / on hold (the order then stays a draft until an
 // administrator verifies the vendor). Rejected or inactive vendors cannot be used.
-async function purchasableVendor(vendorId) {
+export async function purchasableVendor(vendorId) {
   requireId(vendorId, 'Vendor');
   const v = await Vendor.findById(vendorId).select('name verificationStatus status').lean();
   if (!v) throw new ApiError(400, 'Selected vendor was not found.');
@@ -94,8 +95,8 @@ export const createPurchase = catchAsync(async (req, res) => {
   const v = await purchasableVendor(vendor);
   await requireFields('purchaseOrder', { notes });
   const built = await buildPurchaseItems(items);
-  // New / unverified suppliers: the order is saved as a draft and is approved once the vendor is verified.
-  const canApprove = approve !== false && v.verificationStatus === 'verified';
+  // Verification is a badge only (2026-12-01): any active, non-rejected supplier's order can be approved.
+  const canApprove = approve !== false;
 
   const poNumber = await generateDocNumber('purchase');
   const purchase = await Purchase.create({
@@ -107,9 +108,7 @@ export const createPurchase = catchAsync(async (req, res) => {
   await rememberBrands(built.items);
 
   await recordAudit({ req, action: 'purchase.create', entity: 'Purchase', entityId: purchase._id, newValue: { poNumber, grandTotal: built.grandTotal, status: purchase.status } });
-  const notice = approve !== false && !canApprove
-    ? `Saved as draft: vendor "${v.name}" is waiting for verification. It can be approved after an administrator verifies the vendor.`
-    : undefined;
+  const notice = undefined;
   res.status(201).json({ success: true, data: purchase, notice });
 });
 
@@ -138,9 +137,8 @@ export const updatePurchase = catchAsync(async (req, res) => {
   const before = poSnapshot(po);
   const { vendor, items, notes } = req.body;
   if (vendor && String(vendor) !== String(po.vendor)) {
-    const v = await purchasableVendor(vendor);
+    await purchasableVendor(vendor);
     po.vendor = vendor;
-    if (po.status !== 'draft' && v.verificationStatus !== 'verified') { po.status = 'draft'; po.approvedBy = undefined; po.approvedAt = undefined; }
   }
   if (items !== undefined) {
     const built = await buildPurchaseItems(items);
@@ -286,7 +284,7 @@ export const approvePurchase = catchAsync(async (req, res) => {
   res.json({ success: true, data: updated });
 });
 
-const VENDOR_PAY_METHODS = ['cash', 'bank_transfer', 'upi', 'card'];
+export const VENDOR_PAY_METHODS = ['cash', 'bank_transfer', 'upi', 'card'];
 // Unit fields copied from one document line to the next (PO -> invoice -> DC, invoice -> return -> DC).
 export const lineUom = (l) => ({ unit: l.unit, baseUnit: l.baseUnit, baseFactor: l.baseFactor || 1, decimal: !!l.decimal });
 
@@ -386,13 +384,19 @@ const INVOICEABLE = ['approved', 'ordered', 'partially_invoiced'];
 const INVOICE_SORTS = { date: 'invoiceDate', total: 'grandTotal', invoiceNumber: 'invoiceNumber', status: 'status' };
 
 export const createPurchaseInvoice = catchAsync(async (req, res) => {
-  const { purchaseId, items, notes } = req.body;
+  const invoice = await createPurchaseInvoiceDoc(req, req.body);
+  res.status(201).json({ success: true, data: invoice, due: invoiceDue(invoice) });
+});
+
+// Creates a Purchase Invoice against an approved order (shared by the invoice screen and invoice edit).
+export async function createPurchaseInvoiceDoc(req, body = {}, { replaces } = {}) {
+  const { purchaseId, items, notes } = body;
   // Optional: paid now (cash purchase = paid in full; less = partly paid; nothing = credit purchase).
-  const payNow = req.body.payNow && Number(req.body.payNow.amount) > 0 ? { amount: Number(req.body.payNow.amount), method: req.body.payNow.method || 'cash' } : null;
+  const payNow = body.payNow && Number(body.payNow.amount) > 0 ? { amount: Number(body.payNow.amount), method: body.payNow.method || 'cash' } : null;
   if (payNow) oneOf(payNow.method, VENDOR_PAY_METHODS, 'Payment method');
-  const allowOverInvoice = req.body.allowOverInvoice === true;
-  const vendorInvoiceNumber = req.body.vendorInvoiceNumber ? String(req.body.vendorInvoiceNumber).trim().slice(0, 60) : undefined;
-  const invoiceDate = req.body.invoiceDate ? new Date(req.body.invoiceDate) : new Date();
+  const allowOverInvoice = body.allowOverInvoice === true;
+  const vendorInvoiceNumber = body.vendorInvoiceNumber ? String(body.vendorInvoiceNumber).trim().slice(0, 60) : undefined;
+  const invoiceDate = body.invoiceDate ? new Date(body.invoiceDate) : new Date();
   if (Number.isNaN(invoiceDate.getTime())) throw new ApiError(400, 'Invoice date is not a valid date.');
   requireId(purchaseId, 'Purchase order');
   const po = await Purchase.findById(purchaseId);
@@ -424,7 +428,7 @@ export const createPurchaseInvoice = catchAsync(async (req, res) => {
     if (quantity > left && !allowOverInvoice) {
       throw new ApiError(400, `Only ${Math.max(0, left)} more can be invoiced for this item (ordered ${line.quantity}, invoiced ${line.invoicedQuantity || 0}).`);
     }
-    const clean = { product: line.product, brand: line.brand, quantity, unitPrice: line.unitPrice, gstRate: line.gstRate || 0, ...lineUom(line) };
+    const clean = { product: line.product, brand: line.brand, quantity, unitPrice: line.unitPrice, listPrice: line.listPrice, discountPercent: line.discountPercent || 0, gstRate: line.gstRate || 0, ...lineUom(line) };
     lines.push({
       ...clean, ...computeItemTotals(clean),
       batchNumber: line.batchNumber, manufacturingDate: line.manufacturingDate, expiryDate: line.expiryDate,
@@ -464,7 +468,7 @@ export const createPurchaseInvoice = catchAsync(async (req, res) => {
   try {
     invoice = await PurchaseInvoice.create({
       invoiceNumber, vendorInvoiceNumber, invoiceDate, purchase: po._id, poNumber: po.poNumber, vendor: po.vendor,
-      items: lines, subtotal, taxAmount, grandTotal, allowOverInvoice, status: 'pending_receipt',
+      items: lines, subtotal, taxAmount, grandTotal, allowOverInvoice, status: 'pending_receipt', replaces,
       notes: notes ? String(notes).slice(0, 500) : undefined, createdBy: req.user._id,
     });
   } catch (err) {
@@ -480,8 +484,8 @@ export const createPurchaseInvoice = catchAsync(async (req, res) => {
   if (payNow) {
     invoice = await payInvoice(req, invoice._id, { ...payNow, atEntry: true });
   }
-  res.status(201).json({ success: true, data: invoice, due: invoiceDue(invoice) });
-});
+  return invoice;
+}
 
 export const listPurchaseInvoices = catchAsync(async (req, res) => {
   const { page, limit, skip } = getPagination(req.query);
@@ -551,7 +555,12 @@ export const getPurchaseInvoice = catchAsync(async (req, res) => {
 // debit note only: stock leaves when an Outward DC against the return is submitted.
 
 export const createPurchaseReturn = catchAsync(async (req, res) => {
-  const { purchaseInvoiceId, items } = req.body;
+  const purchaseReturn = await createPurchaseReturnDoc(req, req.body);
+  res.status(201).json({ success: true, data: purchaseReturn });
+});
+
+export async function createPurchaseReturnDoc(req, body = {}) {
+  const { purchaseInvoiceId, items } = body;
   if (!purchaseInvoiceId) throw new ApiError(400, 'Select the purchase invoice the goods are being returned against.');
   requireId(purchaseInvoiceId, 'Purchase invoice');
   const invoice = await PurchaseInvoice.findById(purchaseInvoiceId);
@@ -611,8 +620,8 @@ export const createPurchaseReturn = catchAsync(async (req, res) => {
     Purchase.updateOne({ _id: invoice.purchase }, { $inc: { returnedAmount: totalAmount } }),
     PurchaseInvoice.updateOne({ _id: invoice._id }, { $inc: { returnedAmount: totalAmount } }),
   ]);
-  res.status(201).json({ success: true, data: purchaseReturn });
-});
+  return purchaseReturn;
+}
 
 export const listPurchaseReturns = catchAsync(async (req, res) => {
   const { page, limit, skip } = getPagination(req.query);

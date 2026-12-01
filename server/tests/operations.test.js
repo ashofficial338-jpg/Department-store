@@ -29,7 +29,7 @@ test('OPS-02 purchase invoices cannot be negative or exceed the ordered quantity
   const po = await Purchase.findOne({ status: { $in: ['approved', 'ordered'] } });
   const line = po.items[0];
   for (const quantity of [-5, 0, line.quantity - (line.invoicedQuantity || 0) + 100]) {
-    const r = await api('POST', '/purchases/invoices', { token: admin, body: { purchaseId: po._id, items: [{ product: line.product, quantity }] } });
+    const r = await api('POST', '/purchases/invoices', { token: admin, body: { receiveNow: false, purchaseId: po._id, items: [{ product: line.product, quantity }] } });
     assert.equal(r.status, 400, `invoiced ${quantity} -> ${r.status}`);
   }
   const rec = await api('POST', `/purchases/${po._id}/receive`, { token: admin, body: { items: [{ product: line.product, receivedQuantity: 1 }] } });

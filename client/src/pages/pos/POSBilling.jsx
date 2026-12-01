@@ -1,29 +1,32 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
-import { Plus, Trash2, Printer, RotateCcw } from 'lucide-react';
+import { Plus, Trash2, Printer, RotateCcw, X } from 'lucide-react';
 import { Button, Modal } from '../../components/ui/index.js';
 import { productService, salesService, settingsService, tradeService } from '../../services/index.js';
 import CustomerField from '../../components/CustomerField.jsx';
 import { useFieldRules } from '../../hooks/useFieldRules.js';
+import { useAuth } from '../../context/AuthContext.jsx';
+import { isAdmin } from '../../utils/permissions.js';
 import { formatCurrency } from '../../utils/format.js';
 import {
-  toUnitMap, productUnits, billingUnits, quickSizes, pricedLine, wholeError, fmtQty, unitShort, isMeasure, round, round2, parseOption,
+  toUnitMap, productUnits, billingUnits, quickSizes, wholeError, fmtQty, unitShort, isMeasure, round, round2, parseOption, convert, unitRate,
 } from '../../utils/units.js';
 import ReceiptView from './ReceiptView.jsx';
+import { ExcelImportExport } from '../../components/ExcelImportExport.jsx';
 
-// Billing. Two kinds of lines:
-// * Priced products (Product Master has a selling price): the cashier picks the quantity in any unit that
-//   converts to the product's selling unit (500 g of Rs 60/kg rice = Rs 30, 500 ml of Rs 60/L milk = Rs 30,
-//   6 pcs of Rs 5/pc banana = Rs 30). Price, discount % and GST come from Product Master; stock is checked
-//   here and again by the server, which takes it from the central stock (in the product's base unit).
-// * Name-only products (no selling price): quantity in g or kg and the rate per kg typed by the cashier, as before;
-//   no stock movement.
-// GST from Products > Pricing & GST: Intra-State -> CGST + SGST, Inter-State -> IGST. Total = taxable + GST.
-// The server recalculates everything when the bill is saved.
+// Billing = the Sales Entry. A saved bill IS the sale: Sales History, reports, customer balance, stock, accounts
+// and the dashboard all read it - nothing is entered twice.
+// Every line: product, quantity in any unit that converts to the product's stock unit, and a rate. The rate starts
+// at the Product Master selling price (per its selling unit, or a unit's own rate such as per box) and can be
+// changed; a product without a selling price needs a typed rate. The product's discount % applies only at the
+// catalogue rate. Every line takes stock; a bill that needs more than the stock is refused. An optional bill
+// discount (before GST) is spread over the lines by value. GST from Products > Pricing & GST. The server
+// recalculates everything when the bill is saved.
 
 const newRequestId = () => (globalThis.crypto?.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`);
 let seq = 0;
-const blankLine = () => ({ key: ++seq, product: '', quantity: '', unit: 'kg', rate: '', info: null, step: null, brand: '', brands: [] });
+const blankLine = () => ({ key: ++seq, product: '', quantity: '', unit: '', rate: '', rateUnit: '', touched: false, info: null, step: null, brand: '', brands: [] });
 const PAYMENT_MODES = [['cash', 'Cash'], ['upi', 'UPI'], ['card', 'Card'], ['bank_transfer', 'Bank']];
 // Built-in units, used until GET /products/units answers (and if it fails).
 const FALLBACK_UNITS = toUnitMap([
@@ -33,19 +36,55 @@ const FALLBACK_UNITS = toUnitMap([
   { code: 'dozen', short: 'dozen', family: 'each', factor: 12 },
 ]);
 
-// Name-only line: g -> quantity / 1000 x rate per kg; kg -> quantity x rate per kg.
-export function lineAmount(line) {
-  const q = Number(line.quantity);
-  const r = Number(line.rate);
-  if (!(q > 0) || !(r >= 0)) return 0;
-  return round2((line.unit === 'g' ? q / 1000 : q) * r);
-}
-
 // GST on one line, rounded the same way as the server: tax to paise, CGST = half, SGST = the rest.
 export function lineGst(taxable, gstRate, interState) {
   const tax = round2((taxable * (Number(gstRate) || 0)) / 100);
   const cgst = interState ? 0 : round2(tax / 2);
   return { tax, cgst, sgst: interState ? 0 : round2(tax - cgst), igst: interState ? tax : 0 };
+}
+
+// Product Master rate for a unit: the unit's own selling rate, else the selling price per the selling unit.
+function catalogueRate(p, unit, units) {
+  const own = unitRate(p, unit, 'sellingPrice');
+  if (own !== null) return { rate: own, rateUnit: unit };
+  return { rate: Number(p.sellingPrice) > 0 ? Number(p.sellingPrice) : null, rateUnit: productUnits(p, units).sellingUnit };
+}
+
+// Amounts of one line before the bill discount, exactly like the server.
+function calcLine(l, units) {
+  if (!l.info) return null;
+  const p = l.info;
+  const { baseUnit } = productUnits(p, units);
+  const cat = catalogueRate(p, l.unit, units);
+  const rateUnit = l.touched && l.rateUnit ? l.rateUnit : cat.rateUnit;
+  const rate = l.touched ? (l.rate === '' ? null : Number(l.rate)) : cat.rate;
+  const out = { baseUnit, rateUnit, rate, cat, edited: false, gross: 0, discount: 0, taxable: 0, baseQty: 0 };
+  const q = Number(l.quantity);
+  if (!(q > 0) || !l.unit) return out;
+  const bq = convert(q, l.unit, baseUnit, units, p);
+  if (Number.isNaN(bq)) return { ...out, error: `${unitShort(l.unit, units)} does not convert to ${unitShort(baseUnit, units)}` };
+  out.baseQty = bq;
+  if (rate === null || !(rate >= 0)) return out;
+  const rq = convert(q, l.unit, rateUnit, units, p);
+  if (Number.isNaN(rq)) return { ...out, error: 'unit' };
+  out.edited = cat.rate === null || rateUnit !== cat.rateUnit || Math.abs(rate - cat.rate) > 0.00001;
+  out.gross = round2(rq * rate);
+  out.discount = out.edited ? 0 : round2((out.gross * Math.min(100, Math.max(0, Number(p.discountPercent) || 0))) / 100);
+  out.taxable = round2(out.gross - out.discount);
+  return out;
+}
+
+// Bill discount spread over the lines by taxable value; the last line takes the rounding remainder (as the server).
+function spread(taxables, discount) {
+  const total = round2(taxables.reduce((t, v) => t + v, 0));
+  if (!(discount > 0) || !(total > 0)) return taxables.map(() => 0);
+  let left = discount;
+  return taxables.map((t, i) => {
+    const share = i === taxables.length - 1 ? round2(left) : round2((discount * t) / total);
+    const take = Math.min(share, t);
+    left = round2(left - take);
+    return take;
+  });
 }
 
 function printReceipt() {
@@ -66,6 +105,10 @@ function printReceipt() {
 }
 
 export function POSBilling() {
+  const { user } = useAuth();
+  const admin = isAdmin(user);
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [products, setProducts] = useState([]);
   const [loadingProducts, setLoadingProducts] = useState(true);
   const [units, setUnits] = useState(FALLBACK_UNITS);
@@ -77,6 +120,8 @@ export function POSBilling() {
   // Customer (optional; needed for credit) and the amount received now ('' = the whole bill).
   const [customer, setCustomer] = useState(null); // { _id, name, phone } existing, or { isNew: true, name, phone }
   const [received, setReceived] = useState('');
+  const [billDiscount, setBillDiscount] = useState('');
+  const [editing, setEditing] = useState(null); // saved bill being edited (administrators)
   const { req } = useFieldRules();
   const requestId = useRef(newRequestId());
   useEffect(() => {
@@ -92,43 +137,48 @@ export function POSBilling() {
   useEffect(() => { if (receipt) setTimeout(printReceipt, 200); }, [receipt]);
 
   const interState = gstType === 'inter';
-  const calcOf = (l) => (l.info ? pricedLine(l, l.info, units) : null);
+  const filledLines = (list) => list.filter((l) => l.product || l.quantity !== '' || l.rate !== '');
 
-  // Taxable value, discount, GST grouped by rate (for "CGST @ 2.5%" rows) and the final total.
+  // Line amounts, bill discount, GST grouped by rate (for "CGST @ 2.5%" rows) and the final total.
   const summary = useMemo(() => {
-    const rateOf = new Map(products.map((p) => [p._id, Number(p.gstRate) || 0]));
+    const calcs = new Map(lines.map((l) => [l.key, calcLine(l, units)]));
+    const sent = filledLines(lines).filter((l) => l.product);
+    const taxables = sent.map((l) => calcs.get(l.key)?.taxable || 0);
+    const value = round2(taxables.reduce((t, v) => t + v, 0));
+    const disc = Math.min(Math.max(0, Number(billDiscount) || 0), value);
+    const shares = spread(taxables, round2(disc));
     const groups = new Map();
     let taxable = 0; let discount = 0;
-    for (const l of lines) {
-      if (!l.product) continue;
-      const c = l.info ? pricedLine(l, l.info, units) : null;
-      const amt = c ? c.taxable : lineAmount(l);
-      if (!amt) continue;
-      const rate = l.info ? Number(l.info.gstRate) || 0 : rateOf.get(l.product) || 0;
-      const g = lineGst(amt, rate, interState);
-      taxable += amt;
-      discount += c?.discount || 0;
+    sent.forEach((l, i) => {
+      const c = calcs.get(l.key);
+      const t = round2((c?.taxable || 0) - shares[i]);
+      const rate = Number(l.info?.gstRate) || 0;
+      const g = lineGst(t, rate, interState);
+      taxable += t;
+      discount += (c?.discount || 0) + shares[i];
       const grp = groups.get(rate) || { rate, cgst: 0, sgst: 0, igst: 0 };
       grp.cgst += g.cgst; grp.sgst += g.sgst; grp.igst += g.igst;
       groups.set(rate, grp);
-    }
+    });
     const rows = [...groups.values()].filter((g) => g.rate > 0).sort((a, b) => a.rate - b.rate)
       .map((g) => ({ rate: g.rate, cgst: round2(g.cgst), sgst: round2(g.sgst), igst: round2(g.igst) }));
     const tax = round2(rows.reduce((t, g) => t + g.cgst + g.sgst + g.igst, 0));
     taxable = round2(taxable);
-    return { taxable, discount: round2(discount), rows, tax, total: round2(taxable + tax) };
-  }, [lines, products, interState, units]);
-  const { total } = summary;
+    return { calcs, value, taxable, discount: round2(discount), billDiscount: round2(disc), rows, tax, total: round2(taxable + tax) };
+  }, [lines, interState, units, billDiscount]);
+  const { total, calcs } = summary;
   const paidNow = received === '' ? total : Math.min(total, Math.max(0, Number(received) || 0));
   const due = round2(total - paidNow);
 
-  // Stock needed (in the product's base unit) by all priced lines of one product.
-  function stockNeeded(list, productId, brand = '') {
-    return round(list.filter((l) => l.info && l.product === productId && (!brand || l.brand === brand))
-      .reduce((t, l) => t + (pricedLine(l, l.info, units).baseQty || 0), 0), 6);
-  }
-  // Stock the line can use: the chosen brand's stock, or the product's total stock.
-  const stockFor = (l) => (l.brand ? (l.brands.find((b) => b.brandId === l.brand)?.stock ?? 0) : l.info?.stock);
+  // Stock a bill line can use: the chosen brand's stock, or the product's total stock (+ what the bill being edited took).
+  const backFor = (l) => round((editing?.items || []).filter((x) => String(x.product?._id || x.product) === l.product && (!l.brand || String(x.brand?._id || x.brand || '') === l.brand))
+    .reduce((t, x) => t + (x.baseQty || 0), 0), 6);
+  const stockFor = (l) => {
+    const s = l.brand ? (l.brands.find((b) => b.brandId === l.brand)?.stock ?? 0) : l.info?.stock;
+    return s === null || s === undefined ? s : round(s + backFor(l), 6);
+  };
+  const stockNeeded = (list, productId, brand = '') => round(list.filter((l) => l.info && l.product === productId && (!brand || l.brand === brand))
+    .reduce((t, l) => t + (calcs.get(l.key)?.baseQty || 0), 0), 6);
   const overStock = (list, l) => l.info && stockFor(l) !== null && stockFor(l) !== undefined && stockNeeded(list, l.product, l.brand) > stockFor(l) + 1e-9;
 
   function update(key, patch) {
@@ -138,8 +188,8 @@ export function POSBilling() {
   const focusQty = (key) => setTimeout(() => document.getElementById(`qty-${key}`)?.focus(), 0);
   const isBlank = (l) => !l.product && l.quantity === '' && l.rate === '';
 
-  // First quantity / unit for a priced product: 1 piece / pack; a pre-packed item sold by weight or volume
-  // gets its first size (1 L milk); a loose item waits for the weight to be entered.
+  // First quantity / unit: 1 piece / pack; a pre-packed item sold by weight or volume gets its first size
+  // (1 L milk); a loose item waits for the weight to be entered.
   function defaultsFor(p) {
     const { sellingUnit } = productUnits(p, units);
     if (!isMeasure(units.get(sellingUnit))) return { quantity: '1', unit: sellingUnit, step: 1 };
@@ -149,14 +199,7 @@ export function POSBilling() {
     return { quantity: '', unit: plain?.unit || sellingUnit, step: null };
   }
 
-  // The product picked in a row's dropdown.
-  async function pickProduct(key, id) {
-    const p = products.find((x) => x._id === id);
-    // Priced = a unit price, or a separate selling rate for some unit (e.g. per box).
-    const priced = p && (p.sellingPrice > 0 || (p.unitPrices || []).some((r) => r.sellingPrice > 0));
-    if (!priced) { update(key, { product: id, info: null, step: null, unit: 'kg' }); return; }
-    update(key, { product: id, info: { ...p, stock: null }, ...defaultsFor(p), rate: '', brand: '', brands: [] });
-    focusQty(key);
+  async function loadStock(key, id) {
     try {
       const full = (await productService.getOne(id)).data;
       setLines((prev) => prev.map((l) => (l.key === key && l.product === id ? { ...l, info: { ...l.info, stock: full.stock ?? 0 } } : l)));
@@ -165,6 +208,15 @@ export function POSBilling() {
       const b = await tradeService.saleBrands(id);
       setLines((prev) => prev.map((l) => (l.key === key && l.product === id ? { ...l, brands: b.data } : l)));
     } catch { /* brand choice is optional */ }
+  }
+
+  // The product picked in a row's dropdown.
+  function pickProduct(key, id) {
+    const p = products.find((x) => x._id === id);
+    if (!p) { update(key, { product: '', info: null }); return; }
+    update(key, { product: id, info: { ...p, stock: null }, ...defaultsFor(p), rate: '', rateUnit: '', touched: false, brand: '', brands: [] });
+    focusQty(key);
+    loadStock(key, id);
   }
 
   function addLine() {
@@ -182,23 +234,57 @@ export function POSBilling() {
     setPayment('cash');
     setCustomer(null);
     setReceived('');
+    setBillDiscount('');
+    setEditing(null);
+    if (searchParams.get('edit')) setSearchParams({}, { replace: true });
     requestId.current = newRequestId();
   }
+
+  // Edit a saved bill (Sales History > Edit, administrators): load it into the screen.
+  useEffect(() => {
+    const id = searchParams.get('edit');
+    if (!id || loadingProducts || editing?._id === id) return;
+    if (!admin) { toast.error('Only an administrator can edit a saved bill.'); return; }
+    salesService.getOne(id).then((r) => {
+      const sale = r.data;
+      if (sale.billType !== 'simple' || sale.status !== 'completed') { toast.error('Only a completed bill from this screen can be edited.'); return; }
+      const loaded = sale.items.map((it) => {
+        const pid = String(it.product?._id || it.product);
+        const p = products.find((x) => x._id === pid);
+        const cat = p ? catalogueRate(p, it.unit, units) : { rate: null };
+        return {
+          ...blankLine(), product: pid, info: p ? { ...p, stock: null } : null, quantity: String(it.quantity), unit: it.unit,
+          rate: String(it.unitPrice), rateUnit: it.rateUnit, touched: !!it.rateEdited || cat.rate === null,
+          brand: it.brand ? String(it.brand._id || it.brand) : '', step: null,
+        };
+      });
+      setLines(loaded);
+      loaded.forEach((l) => l.product && loadStock(l.key, l.product));
+      setCustomer(sale.customer?._id ? { _id: sale.customer._id, name: sale.customer.name, phone: sale.customer.phone } : null);
+      setReceived(sale.amountPaid < sale.grandTotal ? String(sale.amountPaid) : '');
+      setBillDiscount(sale.billDiscount ? String(sale.billDiscount) : '');
+      setPayment((sale.payments || []).find((p) => p.method !== 'credit')?.method || 'cash');
+      setEditing(sale);
+      requestId.current = newRequestId();
+    }).catch((err) => toast.error(err.message));
+  }, [searchParams, loadingProducts]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function saveBill() {
     const filled = lines.filter((l) => !isBlank(l));
     if (!filled.length) { toast.error('Add at least one product to the bill.'); return; }
     for (const [i, l] of filled.entries()) {
-      if (!l.product) { toast.error(`Row ${i + 1}: select a product.`); return; }
+      const c = calcs.get(l.key);
+      if (!l.product || !l.info) { toast.error(`Row ${i + 1}: select a product.`); return; }
       if (!(Number(l.quantity) > 0)) { toast.error(`Row ${i + 1}: enter the quantity.`); return; }
-      if (l.info) {
-        const whole = wholeError(l, units);
-        if (whole) { toast.error(`Row ${i + 1}: quantity ${whole}.`); return; }
-        if (overStock(filled, l)) {
-          toast.error(`Row ${i + 1}: only ${fmtQty(stockFor(l), productUnits(l.info, units).baseUnit, units)} of ${l.info.name}${l.brand ? ` (${l.brands.find((b) => b.brandId === l.brand)?.brandName})` : ''} in stock.`); return;
-        }
-      } else if (l.rate === '' || !(Number(l.rate) >= 0)) { toast.error(`Row ${i + 1}: enter the rate.`); return; }
+      const whole = wholeError(l, units);
+      if (whole) { toast.error(`Row ${i + 1}: quantity ${whole}.`); return; }
+      if (c?.error) { toast.error(`Row ${i + 1}: ${c.error}.`); return; }
+      if (c?.rate === null || c?.rate === undefined || !(c.rate >= 0)) { toast.error(`Row ${i + 1}: enter the rate for ${l.info.name}.`); return; }
+      if (overStock(filled, l)) {
+        toast.error(`Row ${i + 1}: only ${fmtQty(stockFor(l), c.baseUnit, units)} of ${l.info.name}${l.brand ? ` (${l.brands.find((b) => b.brandId === l.brand)?.brandName})` : ''} in stock.`); return;
+      }
     }
+    if (Number(billDiscount) > summary.value + 0.001) { toast.error('The bill discount is more than the bill value.'); return; }
     if (!(total > 0)) { toast.error('The bill total must be more than zero.'); return; }
     if (received !== '' && (Number(received) < 0 || Number(received) > total + 0.001)) { toast.error('Amount received must be between 0 and the bill total.'); return; }
     if (due > 0.001 && !customer) { toast.error('Select or add the customer for a credit / part-paid bill.'); return; }
@@ -207,15 +293,23 @@ export function POSBilling() {
     setSaving(true);
     try {
       const res = await salesService.createSimple({
-        items: filled.map((l) => (l.info
-          ? { product: l.product, quantity: Number(l.quantity), unit: l.unit, ...(l.brand ? { brand: l.brand } : {}) }
-          : { product: l.product, quantity: Number(l.quantity), unit: l.unit, rate: Number(l.rate), rateUnit: 'kg' })),
+        items: filled.map((l) => {
+          const c = calcs.get(l.key);
+          return {
+            product: l.product, quantity: Number(l.quantity), unit: l.unit,
+            ...(c.edited ? { rate: c.rate, rateUnit: c.rateUnit } : {}),
+            ...(l.brand ? { brand: l.brand } : {}),
+          };
+        }),
         paymentMethod: payment,
+        ...(Number(billDiscount) > 0 ? { billDiscount: Number(billDiscount) } : {}),
         ...(received !== '' ? { amountReceived: Number(received) } : {}),
         ...(customer && !customer.isNew ? { customer: customer._id } : {}),
         ...(customer?.isNew ? { newCustomer: { name: customer.name, phone: customer.phone } } : {}),
+        ...(editing ? { replaces: editing._id } : {}),
         clientRequestId: requestId.current,
       });
+      if (res.message) toast.success(res.message);
       setReceipt({ ...res.data, customer: customer ? { name: customer.name, phone: customer.phone } : null });
       clearBill();
     } catch (err) { toast.error(err.message); } finally { setSaving(false); }
@@ -230,16 +324,24 @@ export function POSBilling() {
       <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
         <div className="min-w-0">
           <h1 className="text-xl font-semibold" style={{ color: 'var(--text-primary)' }}>Billing</h1>
-          <p className="text-sm" style={muted}>Select a product and choose the quantity. Name-only products: enter the quantity in g or kg and the rate per kg (before GST).</p>
+          <p className="text-sm" style={muted}>Saving a bill records the sale, takes the stock and updates the customer, accounts and reports. The rate comes from Product Master and can be changed.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2 ml-auto">
           <span className="px-3 h-8 inline-flex items-center rounded-full text-xs font-semibold" style={{ background: 'var(--brand-soft)', color: 'var(--brand)' }}
             title="Change in Products > Pricing & GST">
             GST: {interState ? 'Inter-State (IGST)' : 'Intra-State (CGST + SGST)'}
           </span>
+          <ExcelImportExport kind="sale" />
           <Button variant="outline" icon={RotateCcw} onClick={clearBill}>New Bill</Button>
         </div>
       </div>
+
+      {editing && (
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg px-3 py-2 text-sm" style={{ background: 'var(--brand-soft)', color: 'var(--brand)' }}>
+          <span>Editing bill <strong>{editing.invoiceNumber}</strong> - saving cancels it and saves the corrected bill (stock and customer balance are adjusted).</span>
+          <button type="button" onClick={() => { clearBill(); navigate('/sales/history'); }} className="inline-flex items-center gap-1 text-xs underline"><X size={13} /> Stop editing</button>
+        </div>
+      )}
 
       <div className="rounded-xl border overflow-hidden" style={{ borderColor: 'var(--border-subtle)', background: 'var(--bg-surface)' }}>
         <div className="overflow-x-auto">
@@ -247,19 +349,19 @@ export function POSBilling() {
             <thead>
               <tr className="text-left text-xs uppercase tracking-wide" style={{ background: 'var(--bg-surface-muted)', color: 'var(--text-muted)' }}>
                 <th className="px-3 py-2.5 font-semibold">Product Name</th>
-                <th className="px-3 py-2.5 font-semibold w-44">Quantity</th>
-                <th className="px-3 py-2.5 font-semibold w-32">Unit</th>
-                <th className="px-3 py-2.5 font-semibold w-36">Rate</th>
+                <th className="px-3 py-2.5 font-semibold w-40">Quantity</th>
+                <th className="px-3 py-2.5 font-semibold w-36">Unit</th>
+                <th className="px-3 py-2.5 font-semibold w-40">Rate</th>
                 <th className="px-3 py-2.5 font-semibold w-36 text-right">Amount</th>
                 <th className="w-10" />
               </tr>
             </thead>
             <tbody>
               {lines.map((l, i) => {
-                const c = calcOf(l);
-                const pu = l.info ? productUnits(l.info, units) : null;
+                const c = calcs.get(l.key);
                 const whole = l.info ? wholeError(l, units) : '';
                 const over = overStock(lines, l);
+                const shownRate = l.touched ? l.rate : (c?.rate ?? '');
                 return (
                   <tr key={l.key} className="align-top" style={{ borderTop: '1px solid var(--border-subtle)' }}>
                     <td className="px-3 py-2">
@@ -270,14 +372,14 @@ export function POSBilling() {
                       {l.info && l.brands.length > 0 && (
                         <select value={l.brand} onChange={(e) => update(l.key, { brand: e.target.value })} className={`${inputCls} mt-1 !h-8 text-xs`} style={inputStyle} aria-label={`Row ${i + 1} brand`}>
                           <option value="">Any brand (oldest stock first)</option>
-                          {l.brands.map((b) => <option key={b.brandId} value={b.brandId} disabled={!(b.stock > 0)}>{b.brandName} - stock {fmtQty(b.stock, pu.baseUnit, units)}</option>)}
+                          {l.brands.map((b) => <option key={b.brandId} value={b.brandId} disabled={!(b.stock > 0)}>{b.brandName} - stock {fmtQty(b.stock, c?.baseUnit, units)}</option>)}
                         </select>
                       )}
                       {l.info && (
                         <div className="text-[11px] mt-1 flex flex-wrap gap-x-2" style={muted}>
                           {l.info.productType && <span className="capitalize">{l.info.productType === 'loose' ? 'Loose' : 'Pre-packed'}</span>}
                           <span>GST {l.info.gstRate || 0}%</span>
-                          <span className={over ? 'text-rose-600 font-semibold' : ''}>{l.brand ? 'Brand stock' : 'Stock'} {stockFor(l) === null ? '…' : fmtQty(stockFor(l), pu.baseUnit, units)}</span>
+                          <span className={over || stockFor(l) === 0 ? 'text-rose-600 font-semibold' : ''}>{l.brand ? 'Brand stock' : 'Stock'} {stockFor(l) === null ? '…' : fmtQty(stockFor(l), c?.baseUnit, units)}</span>
                         </div>
                       )}
                     </td>
@@ -298,7 +400,7 @@ export function POSBilling() {
                           })}
                         </div>
                       )}
-                      {(whole || over) && <div className="text-[11px] mt-0.5 text-rose-600">{whole || 'More than the stock'}</div>}
+                      {(whole || over || c?.error) && <div className="text-[11px] mt-0.5 text-rose-600">{whole || c?.error || 'More than the stock'}</div>}
                     </td>
                     <td className="px-3 py-2">
                       {l.info ? (
@@ -306,32 +408,29 @@ export function POSBilling() {
                           className={inputCls} style={inputStyle} aria-label={`Row ${i + 1} unit`}>
                           {billingUnits(l.info, units).map((code) => <option key={code} value={code}>{units.get(code)?.label || code}</option>)}
                         </select>
-                      ) : (
-                        <div className="inline-flex rounded-lg border p-0.5" style={{ borderColor: 'var(--border-subtle)' }} role="group" aria-label={`Row ${i + 1} unit`}>
-                          {['g', 'kg'].map((u) => (
-                            <button key={u} type="button" onClick={() => update(l.key, { unit: u })}
-                              className={`px-3.5 h-8 rounded-md text-sm font-medium transition-colors ${l.unit === u ? 'bg-gold-600 text-white' : 'text-graphite-600 hover:bg-gold-50'}`}>
-                              {u}
-                            </button>
-                          ))}
-                        </div>
-                      )}
+                      ) : <div className="h-10" />}
                     </td>
                     <td className="px-3 py-2">
-                      {l.info ? (
-                        <div className="tabular-nums pt-2" title="Selling price from Product Master">
-                          <div className="font-medium" style={{ color: 'var(--text-primary)' }}>{formatCurrency(c?.rateUnit ? c.rate : l.info.sellingPrice)}<span className="text-xs font-normal" style={muted}> / {unitShort(c?.rateUnit || pu.sellingUnit, units, 1)}</span></div>
-                          {l.info.mrp > l.info.sellingPrice && <div className="text-[11px] line-through" style={muted}>MRP {formatCurrency(l.info.mrp)}</div>}
-                        </div>
-                      ) : (
-                        <input type="number" inputMode="decimal" min="0" step="any" placeholder="₹ / kg" value={l.rate}
-                          onChange={(e) => update(l.key, { rate: e.target.value })}
-                          onKeyDown={(e) => { if (e.key === 'Enter' && i === lines.length - 1) { e.preventDefault(); addLine(); } }}
-                          className={`${inputCls} text-right`} style={inputStyle} aria-label={`Row ${i + 1} rate per kg`} />
+                      {l.info && (
+                        <>
+                          <div className="relative">
+                            <input type="number" inputMode="decimal" min="0" step="any" placeholder="Rate" value={shownRate}
+                              onChange={(e) => update(l.key, { rate: e.target.value, rateUnit: c?.rateUnit, touched: true })}
+                              onKeyDown={(e) => { if (e.key === 'Enter' && i === lines.length - 1) { e.preventDefault(); addLine(); } }}
+                              className={`${inputCls} text-right pr-12 ${c?.rate === null ? '!border-amber-400' : ''}`} style={inputStyle} aria-label={`Row ${i + 1} rate`} />
+                            <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px]" style={muted}>/ {unitShort(c?.rateUnit, units, 1)}</span>
+                          </div>
+                          {c?.edited && c.cat.rate !== null && (
+                            <button type="button" className="text-[11px] mt-0.5 underline" style={muted} onClick={() => update(l.key, { rate: '', rateUnit: '', touched: false })}>
+                              Price {formatCurrency(c.cat.rate)} - reset
+                            </button>
+                          )}
+                          {c?.rate === null && <div className="text-[11px] mt-0.5 text-amber-700">No price in Product Master - enter the rate</div>}
+                        </>
                       )}
                     </td>
                     <td className="px-3 py-2 text-right tabular-nums">
-                      <div className="font-semibold pt-2" style={{ color: 'var(--text-primary)' }}>{formatCurrency(c ? c.taxable : lineAmount(l))}</div>
+                      <div className="font-semibold pt-2" style={{ color: 'var(--text-primary)' }}>{formatCurrency(c?.taxable || 0)}</div>
                       {c?.discount > 0 && <div className="text-[11px] text-emerald-700">−{formatCurrency(c.discount)} ({l.info.discountPercent}% off)</div>}
                     </td>
                     <td className="pr-2 py-2 text-center">
@@ -373,7 +472,12 @@ export function POSBilling() {
           )}
         </div>
         <div className="flex flex-col sm:flex-row sm:items-end gap-4 sm:gap-5">
-          <div className="text-sm tabular-nums sm:min-w-[240px]" style={{ color: 'var(--text-secondary)' }}>
+          <div className="text-sm tabular-nums sm:min-w-[260px]" style={{ color: 'var(--text-secondary)' }}>
+            <div className="flex justify-between items-center gap-6 mb-1">
+              <label htmlFor="bill-discount">Bill discount ₹</label>
+              <input id="bill-discount" type="number" inputMode="decimal" min="0" step="any" placeholder="0" value={billDiscount}
+                onChange={(e) => setBillDiscount(e.target.value)} className={`${inputCls} !w-28 !h-8 text-right`} style={inputStyle} />
+            </div>
             {summary.discount > 0 && <div className="flex justify-between gap-6"><span>Discount</span><span className="text-emerald-700">−{formatCurrency(summary.discount)}</span></div>}
             <div className="flex justify-between gap-6"><span>Taxable Amount</span><span>{formatCurrency(summary.taxable)}</span></div>
             {summary.rows.map((g) => (interState ? (
@@ -390,7 +494,7 @@ export function POSBilling() {
               <span className="text-2xl font-bold" style={{ color: 'var(--text-primary)' }}>{formatCurrency(total)}</span>
             </div>
           </div>
-          <Button icon={Printer} onClick={saveBill} loading={saving} disabled={!(total > 0)}>Save &amp; Print</Button>
+          <Button icon={Printer} onClick={saveBill} loading={saving} disabled={!(total > 0)}>{editing ? 'Save Changes & Print' : 'Save & Print'}</Button>
         </div>
       </div>
 

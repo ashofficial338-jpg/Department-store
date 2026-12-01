@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
 import { PageHeader, DataTable, Button, Select, Textarea } from '../../components/ui/index.js';
+import { ExcelImportExport } from '../../components/ExcelImportExport.jsx';
 import ProductPicker from '../../components/ProductPicker.jsx';
 import { inventoryService } from '../../services/index.js';
 import { useFieldRules } from '../../hooks/useFieldRules.js';
@@ -42,7 +43,7 @@ export function StockAdjustment() {
 
   return (
     <div>
-      <PageHeader title="Stock Adjustment" crumbs={[{ label: 'Inventory' }, { label: 'Stock Adjustment' }]} />
+      <PageHeader title="Stock Adjustment" crumbs={[{ label: 'Inventory' }, { label: 'Stock Adjustment' }]} actions={<ExcelImportExport kind="stock" />} />
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <form onSubmit={handleSubmit} className="lg:col-span-1 surface-card rounded-xl2 shadow-premium p-6 space-y-4 h-fit">

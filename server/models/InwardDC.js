@@ -36,7 +36,7 @@ const inwardDCSchema = new mongoose.Schema(
     items: [inwardItemSchema],
     status: {
       type: String,
-      enum: ['draft', 'pending', 'received', 'partially_received', 'rejected', 'completed'],
+      enum: ['draft', 'pending', 'received', 'partially_received', 'rejected', 'completed', 'cancelled'],
       default: 'draft',
     },
     notes: { type: String },

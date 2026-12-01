@@ -22,7 +22,7 @@ after(stop);
 async function receive(productId, items) {
   const po = await api('POST', '/purchases', { token: admin, body: { vendor, items } });
   assert.equal(po.status, 201, JSON.stringify(po.body));
-  const inv = await api('POST', '/purchases/invoices', { token: admin, body: { purchaseId: po.body.data._id, items: po.body.data.items.map((l) => ({ product: l.product, quantity: l.quantity })) } });
+  const inv = await api('POST', '/purchases/invoices', { token: admin, body: { receiveNow: false, purchaseId: po.body.data._id, items: po.body.data.items.map((l) => ({ product: l.product, quantity: l.quantity })) } });
   assert.equal(inv.status, 201, JSON.stringify(inv.body));
   const dc = await api('POST', '/dc/inward', { token: admin, body: { purchaseInvoice: inv.body.data._id } });
   const done = await api('POST', `/dc/inward/${dc.body.data._id}/process`, { token: admin, body: { items: dc.body.data.items.map((l) => ({ product: l.product, receivedQuantity: l.expectedQuantity })) } });
@@ -138,7 +138,7 @@ test('UOM-05 weight and length: buy in kg / g with decimals, sell in g / kg / m'
 test('UOM-06 purchase return in boxes leaves stock in pieces; reports add up in the stock unit', async () => {
   const { invoice } = await receive(P.soap._id, [{ product: P.soap._id, unit: 'box', quantity: 3, unitPrice: 210 }]);
   const before = await stockOf(P.soap._id);
-  const ret = await api('POST', '/purchases/returns', { token: admin, body: { purchaseInvoiceId: invoice._id, items: [{ product: P.soap._id, quantity: 1 }] } });
+  const ret = await api('POST', '/purchases/returns', { token: admin, body: { dispatchNow: false, purchaseInvoiceId: invoice._id, items: [{ product: P.soap._id, quantity: 1 }] } });
   assert.equal(ret.status, 201, JSON.stringify(ret.body));
   assert.equal(ret.body.data.totalAmount, 210);
   const odc = await api('POST', '/dc/outward', { token: admin, body: { purchaseReturn: ret.body.data._id } });

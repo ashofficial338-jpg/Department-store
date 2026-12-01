@@ -97,6 +97,40 @@ export const getInwardDC = catchAsync(async (req, res) => {
   res.json({ success: true, data: doc });
 });
 
+// Books one received line of an Inward DC: a batch (rate per stock unit), the order's received quantity, the
+// central stock and the stock ledger row. Used by the Inward DC submit and by the one-step Purchase Entry.
+export async function bookInwardLine({ doc, line, qty, central, userId, updatePurchase = true }) {
+  let batchId;
+  if (doc.purchaseInvoice) {
+    const product = await Product.findById(line.product).select('sku sellingPrice purchasePrice').lean();
+    const batch = await Batch.create({
+      batchNumber: line.batchNumber || `${doc.docNumber}-${product?.sku || ''}`,
+      product: line.product, brand: line.brand, supplier: doc.vendor, purchaseInvoice: doc.purchase,
+      manufacturingDate: line.manufacturingDate, expiryDate: line.expiryDate,
+      // Batches are in the stock unit: rate per stock unit = rate per line unit / baseFactor.
+      purchasePrice: line.unitPrice !== undefined ? round(line.unitPrice / (line.baseFactor || 1), 4) : product?.purchasePrice ?? 0, sellingPrice: product?.sellingPrice ?? 0,
+      quantity: toBase(qty, line), availableQuantity: toBase(qty, line), store: central,
+    });
+    batchId = batch._id;
+    line.batch = batch._id;
+    if (doc.purchase && updatePurchase) {
+      await Purchase.updateOne(
+        { _id: doc.purchase },
+        { $inc: { 'items.$[l].receivedQuantity': qty } },
+        { arrayFilters: [{ 'l.product': line.product, 'l.brand': line.brand || null }] },
+      );
+    }
+  }
+  await applyStockDelta({ product: line.product, delta: toBase(qty, line) });
+  await recordInventoryTransaction({
+    product: line.product, batch: batchId, quantity: toBase(qty, line), type: 'inward_dc',
+    destination: central, destinationModel: 'Store',
+    referenceType: 'InwardDC', referenceId: doc._id, referenceNumber: doc.docNumber,
+    notes: [doc.invoiceNumber ? `Against ${doc.invoiceNumber} / ${doc.poNumber}` : '', line.unit && (line.baseFactor || 1) !== 1 ? `${qty} ${line.unit}` : ''].filter(Boolean).join(' · ') || undefined, user: userId,
+  });
+  return batchId;
+}
+
 // Submit the Inward DC: record what actually arrived (and passed checks). This is the ONLY step that adds
 // purchased stock, and it can run once per document.
 export const processInwardDC = catchAsync(async (req, res) => {
@@ -163,34 +197,7 @@ export const processInwardDC = catchAsync(async (req, res) => {
 
   const central = await mainStoreId();
   for (const { line, qty } of accepted) {
-    let batchId;
-    if (doc.purchaseInvoice) {
-      const product = await Product.findById(line.product).select('sku sellingPrice purchasePrice').lean();
-      const batch = await Batch.create({
-        batchNumber: line.batchNumber || `${doc.docNumber}-${product?.sku || ''}`,
-        product: line.product, brand: line.brand, supplier: doc.vendor, purchaseInvoice: doc.purchase,
-        manufacturingDate: line.manufacturingDate, expiryDate: line.expiryDate,
-        // Batches are in the stock unit: rate per stock unit = rate per line unit / baseFactor.
-        purchasePrice: line.unitPrice !== undefined ? round(line.unitPrice / (line.baseFactor || 1), 4) : product?.purchasePrice ?? 0, sellingPrice: product?.sellingPrice ?? 0,
-        quantity: toBase(qty, line), availableQuantity: toBase(qty, line), store: central,
-      });
-      batchId = batch._id;
-      line.batch = batch._id;
-      if (doc.purchase) {
-        await Purchase.updateOne(
-          { _id: doc.purchase },
-          { $inc: { 'items.$[l].receivedQuantity': qty } },
-          { arrayFilters: [{ 'l.product': line.product, 'l.brand': line.brand || null }] },
-        );
-      }
-    }
-    await applyStockDelta({ product: line.product, delta: toBase(qty, line) });
-    await recordInventoryTransaction({
-      product: line.product, batch: batchId, quantity: toBase(qty, line), type: 'inward_dc',
-      destination: central, destinationModel: 'Store',
-      referenceType: 'InwardDC', referenceId: doc._id, referenceNumber: doc.docNumber,
-      notes: [doc.invoiceNumber ? `Against ${doc.invoiceNumber} / ${doc.poNumber}` : '', line.unit && (line.baseFactor || 1) !== 1 ? `${qty} ${line.unit}` : ''].filter(Boolean).join(' · ') || undefined, user: req.user._id,
-    });
+    await bookInwardLine({ doc, line, qty, central, userId: req.user._id });
   }
 
   const allReceived = doc.items.every((l) => l.qualityCheckPassed !== false && (l.receivedQuantity || 0) >= l.expectedQuantity);
@@ -207,7 +214,13 @@ export const processInwardDC = catchAsync(async (req, res) => {
 // ---------- Outward DC ----------
 
 export const createOutwardDC = catchAsync(async (req, res) => {
-  const { purchaseReturn: returnId, sourceDC, destinationType, destination, items, transportDetails, responsibleEmployee, notes } = req.body;
+  const doc = await createOutwardDCDoc(req, req.body);
+  res.status(201).json({ success: true, data: doc });
+});
+
+// Creates an Outward DC (draft) for a Purchase Return. Shared by the DC screen and "return & send back now".
+export async function createOutwardDCDoc(req, body = {}) {
+  const { purchaseReturn: returnId, sourceDC, destinationType, destination, items, transportDetails, responsibleEmployee, notes } = body;
   if (!returnId) throw new ApiError(400, 'Select the Purchase Return these goods are being sent back against.');
   requireId(returnId, 'Purchase return');
   if (sourceDC) await assertActiveDC(sourceDC, 'Source distribution center');
@@ -243,8 +256,8 @@ export const createOutwardDC = catchAsync(async (req, res) => {
     items: lines, transportDetails, responsibleEmployee, notes: notes ? String(notes).slice(0, 500) : undefined, status: 'draft',
   });
   await recordAudit({ req, action: 'dc.outward_create', entity: 'OutwardDC', entityId: doc._id, newValue: { docNumber, returnNumber: ret.returnNumber } });
-  res.status(201).json({ success: true, data: doc });
-});
+  return doc;
+}
 
 export const listOutwardDC = catchAsync(async (req, res) => {
   const { page, limit, skip } = getPagination(req.query);
@@ -266,14 +279,14 @@ export const getOutwardDC = catchAsync(async (req, res) => {
 });
 
 // Take `qty` of a product out of central stock, never below zero. Returns false when there is not enough.
-async function takeStock(product, qty) {
+export async function takeStock(product, qty) {
   const central = await mainStoreId();
   const inv = await Inventory.findOneAndUpdate({ product, store: central, currentStock: { $gte: qty } }, { $inc: { currentStock: -qty } }, { new: true });
   return !!inv;
 }
 
 // Reduce the batches this order brought in (oldest expiry first), so expiry tracking stays right.
-async function takeFromBatches(product, purchase, qty, brand) {
+export async function takeFromBatches(product, purchase, qty, brand) {
   let left = qty;
   const batches = await Batch.find({ product, ...(purchase ? { purchaseInvoice: purchase } : {}), ...(brand ? { brand } : {}), availableQuantity: { $gt: 0 } }).sort({ expiryDate: 1, createdAt: 1 }).select('_id availableQuantity').lean();
   let first;
@@ -289,8 +302,13 @@ async function takeFromBatches(product, purchase, qty, brand) {
 // Submit the Outward DC for a Purchase Return: record what was actually dispatched. This is the ONLY step
 // that takes returned stock out, and it can run once per document.
 export const submitOutwardDC = catchAsync(async (req, res) => {
-  const { items = [] } = req.body; // [{ product, dispatchedQuantity }]
-  const doc = await OutwardDC.findById(req.params.id);
+  const doc = await submitOutwardDCDoc(req, req.params.id, req.body?.items);
+  res.json({ success: true, data: doc });
+});
+
+export async function submitOutwardDCDoc(req, id, items = []) { // items: [{ product, dispatchedQuantity }]
+  if (!Array.isArray(items)) items = [];
+  const doc = await OutwardDC.findById(id);
   if (!doc) throw new ApiError(404, 'Outward DC document not found.');
   if (!doc.purchaseReturn) throw new ApiError(400, 'This outward DC is not linked to a purchase return - use its status buttons.');
   if (doc.stockPosted || ['dispatched', 'received', 'cancelled'].includes(doc.status)) throw new ApiError(400, 'This outward DC has already been submitted or cancelled.');
@@ -366,8 +384,8 @@ export const submitOutwardDC = catchAsync(async (req, res) => {
   doc.approvedBy = doc.approvedBy || req.user._id;
   await doc.save();
   await recordAudit({ req, action: 'dc.outward_submit', entity: 'OutwardDC', entityId: doc._id, newValue: { status: doc.status, units: moves.reduce((s, m) => s + m.qty, 0) } });
-  res.json({ success: true, data: doc });
-});
+  return doc;
+}
 
 const OUTWARD_TRANSITIONS = {
   draft: 'approved',

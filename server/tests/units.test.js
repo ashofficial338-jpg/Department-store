@@ -72,9 +72,9 @@ test('UN-02 product unit setup is saved and validated', async () => {
   assert.equal((await api('PUT', `/products/${P.sugar._id}`, { token: admin, body: { baseUnit: 'kg' } })).status, 400, 'stock unit locked while there is stock');
 });
 
-test('UN-03 the example bill: weight, volume and count priced from the selling unit; client rate ignored', async () => {
+test('UN-03 the example bill: weight, volume and count priced from the selling unit when no rate is typed', async () => {
   const r = await bill([
-    { product: P.rice._id, quantity: 500, unit: 'g', rate: 1 }, // 0.5 kg x 60 = 30 (GST 5% = 1.50)
+    { product: P.rice._id, quantity: 500, unit: 'g' }, // 0.5 kg x 60 = 30 (GST 5% = 1.50)
     { product: P.sugar._id, quantity: 2, unit: 'kg' }, // 2 x 45 = 90
     { product: P.milk._id, quantity: 500, unit: 'ml' }, // 0.5 L x 60 = 30
     { product: P.banana._id, quantity: 6, unit: 'pcs' }, // 6 x 5 = 30
@@ -87,7 +87,8 @@ test('UN-03 the example bill: weight, volume and count priced from the selling u
   const s = r.body.data;
   assert.deepEqual(s.items.map((i) => i.grossAmount), [30, 90, 30, 30, 15, 45, 22.5, 15]);
   assert.deepEqual(s.items.map((i) => i.rateUnit), ['kg', 'kg', 'l', 'pcs', 'kg', 'kg', 'kg', 'l']);
-  assert.equal(s.items[0].unitPrice, 60, 'catalogue price, not the 1 sent');
+  assert.equal(s.items[0].unitPrice, 60, 'catalogue price');
+  assert.equal(s.items[0].rateEdited, false);
   assert.equal(s.items[0].taxAmount, 1.5);
   assert.equal(s.items[0].unit, 'g');
   assert.equal(s.items[0].baseQty, 0.5);

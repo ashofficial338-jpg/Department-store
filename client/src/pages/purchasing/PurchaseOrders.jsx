@@ -2,10 +2,10 @@ import { useEffect, useMemo, useState } from 'react';
 import { VendorName } from '../../components/vendors/VendorStatus.jsx';
 import { useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
-import { X, Plus, Pencil, Ban, Copy } from 'lucide-react';
-import { PageHeader, DataTable, Button, Select, StatusBadge, Modal, Input, Textarea } from '../../components/ui/index.js';
+import { Plus, Pencil, Ban } from 'lucide-react';
+import { PageHeader, DataTable, Button, StatusBadge, Modal, Input, Textarea } from '../../components/ui/index.js';
 import { FilterPanel, cleanParams } from '../../components/ui/FilterPanel.jsx';
-import ProductPicker from '../../components/ProductPicker.jsx';
+import { PurchaseLines, VendorField, lineTotal, newUid, fmtRate } from '../../components/purchasing/PurchaseLines.jsx';
 import EditRequestDialog from '../../components/EditRequestDialog.jsx';
 import RecordActivity from '../../components/RecordActivity.jsx';
 import { purchaseService, vendorService, purchaseAnalysisService, editRequestService } from '../../services/index.js';
@@ -13,236 +13,21 @@ import { formatCurrency, formatDate } from '../../utils/format.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { isAdmin } from '../../utils/permissions.js';
 import { idOf, brandName, PAYMENT_STATUS_OPTIONS } from '../../utils/lines.js';
+import { PrintButton } from '../../components/DocumentPreview.jsx';
 import { productService } from '../../services/index.js';
 import { useFieldRules } from '../../hooks/useFieldRules.js';
-import { toUnitMap, productUnits, productUnitList, convert, unitRate, allowsDecimal, unitShort, compatible } from '../../utils/units.js';
+import { toUnitMap } from '../../utils/units.js';
 
-// Units: a line can be entered in any unit the product converts to (kg, g, box, bundle...). Default = the product's
-// purchase unit, else its stock unit. Default rate = the product's own purchase rate for that unit, else its
-// purchase price (per selling unit) converted to the unit.
-function defaultUnit(product, units) {
-  if (!units.size) return '';
-  const { baseUnit } = productUnits(product, units);
-  return product.purchaseUnit && units.has(product.purchaseUnit) && compatible(product.purchaseUnit, baseUnit, units, product) ? product.purchaseUnit : baseUnit;
-}
-function defaultRate(product, unit, units) {
-  const own = unitRate(product, unit, 'purchasePrice');
-  if (own !== null) return own;
-  if (!(product.purchasePrice > 0) || !units.size) return '';
-  const per = convert(1, unit, productUnits(product, units).sellingUnit, units, product);
-  return Number.isNaN(per) ? '' : Math.round(product.purchasePrice * per * 100) / 100;
-}
-
-const STATUS_OPTIONS = ['draft', 'approved', 'partially_invoiced', 'invoiced', 'received', 'cancelled'].map((s) => ({ value: s, label: s.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase()) }));
+// Order status as shown to users: Draft -> Pending (approved, nothing received) -> Partially Received -> Completed.
+const PO_STATUS_LABEL = {
+  draft: 'Draft', approved: 'Pending', ordered: 'Pending', partially_invoiced: 'Partially Received', partially_received: 'Partially Received',
+  invoiced: 'Completed', received: 'Completed', cancelled: 'Cancelled',
+};
+const STATUS_OPTIONS = [['draft', 'Draft'], ['approved', 'Pending'], ['partially_invoiced', 'Partially Received'], ['invoiced', 'Completed'], ['cancelled', 'Cancelled']].map(([value, label]) => ({ value, label }));
+const poBadge = (status) => <StatusBadge status={['invoiced', 'received'].includes(status) ? 'completed' : status === 'approved' ? 'pending' : status} label={PO_STATUS_LABEL[status] || status} />;
 const EMPTY_FILTERS = { search: '', vendor: '', status: '', paymentStatus: '', from: '', to: '', product: '', brand: '', category: '', user: '', minAmount: '', maxAmount: '', sort: 'date', order: 'desc' };
 const SORTS = [{ value: 'date', label: 'Date' }, { value: 'total', label: 'Total' }, { value: 'paid', label: 'Paid' }, { value: 'poNumber', label: 'PO #' }, { value: 'status', label: 'Status' }];
 const EDITABLE = ['draft', 'approved', 'ordered'];
-
-let uidSeq = 0;
-const newUid = () => `l${++uidSeq}`;
-const n = (v) => Number(v) || 0;
-const lineAmount = (l) => n(l.quantity) * n(l.unitPrice);
-const lineTotal = (l) => lineAmount(l) * (1 + n(l.gstRate) / 100);
-const fmtRate = (v) => (v === null || v === undefined ? '-' : formatCurrency(v));
-
-// Lines editor: product + brand (optional) + quantity + rate per piece; amount = qty x rate (+ GST).
-function PurchaseLines({ lines, setLines, units }) {
-  const [newBrand, setNewBrand] = useState({}); // uid -> typed brand name
-
-  async function addProduct(product) {
-    const uid = newUid();
-    const unit = defaultUnit(product, units);
-    setLines((prev) => [...prev, { uid, product, brand: '', brandOptions: [], unit, quantity: 1, unitPrice: unit ? defaultRate(product, unit, units) : (product.purchasePrice || ''), gstRate: product.gstRate || 0 }]);
-    loadBrands(uid, product._id);
-  }
-
-  async function loadBrands(uid, productId) {
-    try {
-      const res = await purchaseService.productBrands(productId);
-      setLines((prev) => prev.map((l) => (l.uid === uid ? { ...l, brandOptions: res.data } : l)));
-    } catch { /* brand list is optional */ }
-  }
-
-  const patch = (uid, p) => setLines((prev) => prev.map((l) => (l.uid === uid ? { ...l, ...p } : l)));
-
-  function pickBrand(line, value) {
-    if (value === '__new') { setNewBrand((s) => ({ ...s, [line.uid]: '' })); return; }
-    const info = line.brandOptions.find((b) => String(b.brandId) === value);
-    // Each brand keeps its own rate: start from the last rate paid for that brand.
-    patch(line.uid, { brand: value, ...(info?.lastRate && !n(line.unitPrice) ? { unitPrice: info.lastRate } : {}) });
-  }
-
-  async function createBrand(line) {
-    const name = (newBrand[line.uid] || '').trim();
-    if (!name) return;
-    try {
-      const res = await purchaseService.quickBrand(name, line.product._id);
-      const opt = { brandId: res.data._id, brandName: res.data.name, stock: 0 };
-      setLines((prev) => prev.map((l) => (l.uid === line.uid
-        ? { ...l, brand: res.data._id, brandOptions: l.brandOptions.some((b) => String(b.brandId) === res.data._id) ? l.brandOptions : [...l.brandOptions, opt] }
-        : l)));
-      setNewBrand((s) => { const c = { ...s }; delete c[line.uid]; return c; });
-      toast.success(res.existing ? `Using existing brand "${res.data.name}".` : `Brand "${res.data.name}" added.`);
-    } catch (err) { toast.error(err.message); }
-  }
-
-  function anotherBrand(line) {
-    const uid = newUid();
-    setLines((prev) => {
-      const i = prev.findIndex((l) => l.uid === line.uid);
-      const copy = { uid, product: line.product, brand: '', brandOptions: line.brandOptions, unit: line.unit, quantity: 1, unitPrice: '', gstRate: line.gstRate };
-      return [...prev.slice(0, i + 1), copy, ...prev.slice(i + 1)];
-    });
-  }
-
-  const subtotal = lines.reduce((s, l) => s + lineAmount(l), 0);
-  const total = lines.reduce((s, l) => s + lineTotal(l), 0);
-  const inputCls = 'rounded border px-1.5 py-1 text-xs w-full';
-  const inputStyle = { borderColor: 'var(--border-subtle)', background: 'var(--bg-surface)', color: 'var(--text-primary)' };
-
-  return (
-    <div className="space-y-2">
-      <div>
-        <span className="block text-xs font-medium mb-1.5" style={{ color: 'var(--text-secondary)' }}>Add Products</span>
-        <ProductPicker onSelect={addProduct} allowCreate placeholder="Search a product, or type a new product name..." />
-      </div>
-      {lines.length > 0 && (
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm min-w-[640px]">
-            <thead>
-              <tr className="text-[11px] uppercase" style={{ color: 'var(--text-muted)' }}>
-                <th className="text-left py-1 font-semibold">Product</th>
-                <th className="text-left font-semibold w-40">Brand</th>
-                <th className="text-right font-semibold w-20">Qty</th>
-                <th className="text-left font-semibold w-28">Unit</th>
-                <th className="text-right font-semibold w-24">Rate / unit</th>
-                <th className="text-right font-semibold w-16">GST %</th>
-                <th className="text-right font-semibold w-28">Amount</th>
-                <th className="w-14" />
-              </tr>
-            </thead>
-            <tbody>
-              {lines.map((l) => {
-                const info = l.brandOptions.find((b) => String(b.brandId) === String(l.brand));
-                return (
-                  <tr key={l.uid} className="align-top" style={{ borderTop: '1px solid var(--border-subtle)' }}>
-                    <td className="py-2 pr-2">
-                      <div className="font-medium truncate max-w-[280px]" title={l.product.name}>{l.product.name}</div>
-                      {info && (
-                        <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                          Stock {info.stock ?? 0}{info.lastRate ? ` · last ${formatCurrency(info.lastRate)}` : ''}{info.lastVendor ? ` · ${info.lastVendor}` : ''}
-                        </div>
-                      )}
-                    </td>
-                    <td className="py-2 pr-2">
-                      {newBrand[l.uid] !== undefined ? (
-                        <div className="flex gap-1">
-                          <input autoFocus value={newBrand[l.uid]} placeholder="Brand name" onChange={(e) => setNewBrand((s) => ({ ...s, [l.uid]: e.target.value }))}
-                            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); createBrand(l); } if (e.key === 'Escape') setNewBrand((s) => { const c = { ...s }; delete c[l.uid]; return c; }); }}
-                            className={inputCls} style={inputStyle} />
-                          <button type="button" onClick={() => createBrand(l)} className="px-1.5 rounded border text-xs" style={inputStyle}>Add</button>
-                        </div>
-                      ) : (
-                        <select value={l.brand ? String(l.brand) : ''} onChange={(e) => pickBrand(l, e.target.value)} className={inputCls} style={inputStyle} aria-label="Brand">
-                          <option value="">No brand</option>
-                          {l.brandOptions.map((b) => <option key={String(b.brandId)} value={String(b.brandId)}>{b.brandName}</option>)}
-                          <option value="__new">+ New brand...</option>
-                        </select>
-                      )}
-                    </td>
-                    <td className="py-2 pr-2">
-                      <input type="number" min={0} step={allowsDecimal(units.get(l.unit)) ? 'any' : 1} value={l.quantity} onChange={(e) => patch(l.uid, { quantity: e.target.value })} className={`${inputCls} text-right`} style={inputStyle} aria-label="Quantity" />
-                      {(() => {
-                        if (!units.size || !l.unit) return null;
-                        const base = productUnits(l.product, units).baseUnit;
-                        const q = Number(l.quantity);
-                        if (base === l.unit || !(q > 0)) return null;
-                        const b = convert(q, l.unit, base, units, l.product);
-                        return Number.isNaN(b) ? null : <div className="text-[11px] text-right" style={{ color: 'var(--text-muted)' }}>= {b} {unitShort(base, units, b)}</div>;
-                      })()}
-                    </td>
-                    <td className="py-2 pr-2">
-                      <select value={l.unit || ''} onChange={(e) => patch(l.uid, { unit: e.target.value, unitPrice: defaultRate(l.product, e.target.value, units) || l.unitPrice })}
-                        className={inputCls} style={inputStyle} aria-label="Unit">
-                        {(units.size ? productUnitList(l.product, units) : [l.unit]).filter(Boolean).map((u) => <option key={u} value={u}>{units.get(u)?.label || u}</option>)}
-                      </select>
-                    </td>
-                    <td className="py-2 pr-2"><input type="number" min={0} step="0.01" value={l.unitPrice} placeholder="0.00" onChange={(e) => patch(l.uid, { unitPrice: e.target.value })} className={`${inputCls} text-right`} style={inputStyle} aria-label="Rate per piece" /></td>
-                    <td className="py-2 pr-2"><input type="number" min={0} max={100} step="any" value={l.gstRate} onChange={(e) => patch(l.uid, { gstRate: e.target.value })} className={`${inputCls} text-right`} style={inputStyle} aria-label="GST %" /></td>
-                    <td className="py-2 pr-2 text-right tabular-nums">
-                      <div>{formatCurrency(lineAmount(l))}</div>
-                      {n(l.gstRate) > 0 && <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>{formatCurrency(lineTotal(l))} incl. GST</div>}
-                    </td>
-                    <td className="py-2 text-right whitespace-nowrap">
-                      <button type="button" title="Add the same product under another brand" onClick={() => anotherBrand(l)} className="p-1 text-graphite-400 hover:text-gold-700"><Copy size={13} /></button>
-                      <button type="button" title="Remove line" onClick={() => setLines((prev) => prev.filter((p) => p.uid !== l.uid))} className="p-1 text-graphite-400 hover:text-rose-500"><X size={14} /></button>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
-      {lines.length > 0 && (
-        <div className="flex justify-end gap-6 text-sm pt-2 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
-          <span>Lines: <strong>{lines.length}</strong></span>
-          <span>Amount: <strong>{formatCurrency(subtotal)}</strong></span>
-          <span>GST: <strong>{formatCurrency(total - subtotal)}</strong></span>
-          <span>Total: <strong>{formatCurrency(total)}</strong></span>
-        </div>
-      )}
-    </div>
-  );
-}
-
-// Supplier picker with "new supplier" entry (name required; mobile and GSTIN optional).
-function VendorField({ vendors, value, onChange, onCreated }) {
-  const [adding, setAdding] = useState(false);
-  const [form, setForm] = useState({ name: '', phone: '', gstin: '' });
-  const [saving, setSaving] = useState(false);
-  const selected = vendors.find((v) => v._id === value);
-
-  async function save() {
-    if (!form.name.trim()) { toast.error('Enter the supplier name.'); return; }
-    setSaving(true);
-    try {
-      const res = await vendorService.quick({ name: form.name, phone: form.phone || undefined, gstin: form.gstin || undefined });
-      toast.success(res.existing ? res.message : `Supplier "${res.data.name}" added - waiting for admin verification.`);
-      onCreated(res.data);
-      setAdding(false); setForm({ name: '', phone: '', gstin: '' });
-    } catch (err) { toast.error(err.message); } finally { setSaving(false); }
-  }
-
-  if (adding) {
-    return (
-      <div className="p-3 rounded-lg border space-y-2" style={{ borderColor: 'var(--border-subtle)' }}>
-        <div className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>New supplier</div>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-          <Input label="Supplier name" required value={form.name} onChange={(e) => setForm((s) => ({ ...s, name: e.target.value }))} autoFocus />
-          <Input label="Mobile (optional)" value={form.phone} onChange={(e) => setForm((s) => ({ ...s, phone: e.target.value }))} />
-          <Input label="GSTIN (optional)" value={form.gstin} onChange={(e) => setForm((s) => ({ ...s, gstin: e.target.value }))} />
-        </div>
-        <div className="flex gap-2 justify-end">
-          <Button size="sm" variant="outline" onClick={() => setAdding(false)}>Cancel</Button>
-          <Button size="sm" onClick={save} loading={saving}>Save Supplier</Button>
-        </div>
-      </div>
-    );
-  }
-  return (
-    <div className="flex items-end gap-2">
-      <div className="flex-1">
-        <Select label="Supplier" required value={value} onChange={(e) => onChange(e.target.value)}
-          hint={selected && selected.verificationStatus !== 'verified' ? 'Not verified yet: the order is saved as a draft until an admin verifies this supplier.' : undefined}>
-          <option value="">Select supplier</option>
-          {vendors.map((v) => <option key={v._id} value={v._id}>{v.name}{v.verificationStatus !== 'verified' ? ' (awaiting verification)' : ''}</option>)}
-        </Select>
-      </div>
-      <Button variant="outline" icon={Plus} onClick={() => setAdding(true)}>New Supplier</Button>
-    </div>
-  );
-}
 
 const toPayload = (vendor, lines, notes) => ({
   vendor,
@@ -420,7 +205,7 @@ export function PurchaseOrders() {
           { key: 'items', header: 'Lines', render: (r) => r.items?.length || 0 },
           { key: 'grandTotal', header: 'Total', render: (r) => formatCurrency(r.grandTotal) },
           { key: 'amountPaid', header: 'Paid', render: (r) => formatCurrency(r.amountPaid) },
-          { key: 'status', header: 'Status', render: (r) => <StatusBadge status={r.status} /> },
+          { key: 'status', header: 'Status', render: (r) => poBadge(r.status) },
           { key: 'orderedBy', header: 'Entered by', render: (r) => <span className="text-xs">{r.orderedBy?.name || '-'}</span> },
         ]}
       />
@@ -458,7 +243,7 @@ export function PurchaseOrders() {
           <div className="space-y-5">
             <div className="flex flex-wrap justify-between gap-2 text-sm">
               <span className="inline-flex items-center gap-1">Supplier: <strong><VendorName vendor={detail.vendor} always /></strong></span>
-              <StatusBadge status={detail.status} />
+              <span className="inline-flex items-center gap-2">{poBadge(detail.status)}<PrintButton kind="order" id={detail._id} title={`Purchase Order ${detail.poNumber}`} /></span>
             </div>
             <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
               Entered by {detail.orderedBy?.name || '-'} on {formatDate(detail.createdAt)}
