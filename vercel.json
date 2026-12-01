@@ -5,6 +5,7 @@
   "installCommand": "npm ci --include=dev --prefix client && npm ci --prefix server",
   "buildCommand": "npm run build --prefix client",
   "outputDirectory": "client/dist",
+  "ignoreCommand": "git diff --quiet HEAD^ HEAD -- client api server vercel.json package.json",
   "rewrites": [
     {
       "source": "/api/(.*)",

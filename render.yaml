@@ -1,0 +1,40 @@
+# Render Blueprint: the ARKA MART API (server/) as a Node web service.
+# Render redeploys automatically on every push to `main` that changes files under server/.
+# Create it once: Render Dashboard → New → Blueprint → pick this GitHub repo.
+services:
+  - type: web
+    name: arka-mart-api
+    runtime: node
+    region: singapore
+    plan: free
+    repo: https://github.com/ashofficial338-jpg/Department-store
+    branch: main
+    rootDir: server
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /api/health
+    autoDeployTrigger: commit
+    buildFilter:
+      paths:
+        - server/**
+      ignoredPaths:
+        - server/tests/**
+        - server/backups/**
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+      - key: JWT_EXPIRES_IN
+        value: 8h
+      # Comma-separated list of sites allowed to call this API.
+      - key: CLIENT_URL
+        value: https://aurelia-department-store.vercel.app
+      # Secrets: Render asks for these when the Blueprint is first created.
+      # Use the same values as the Vercel Production environment.
+      - key: MONGODB_URI
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: BLOB_READ_WRITE_TOKEN
+        sync: false

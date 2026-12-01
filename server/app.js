@@ -20,7 +20,9 @@ const app = express();
 
 app.set('trust proxy', 1);
 app.use(helmet({ crossOriginResourcePolicy: false }));
-app.use(cors({ origin: env.clientUrl, credentials: true }));
+// CLIENT_URL may list several sites, comma-separated (e.g. the Vercel site plus localhost).
+const allowedOrigins = env.clientUrl.split(',').map((u) => u.trim().replace(/\/$/, '')).filter(Boolean);
+app.use(cors({ origin: allowedOrigins.length > 1 ? allowedOrigins : allowedOrigins[0], credentials: true }));
 app.use(compression());
 // Report exports carry chart images rendered in the browser, so that one route accepts a larger body.
 const jsonDefault = express.json({ limit: '2mb' });
