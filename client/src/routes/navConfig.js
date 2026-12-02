@@ -18,7 +18,7 @@ export const NAV_SECTIONS = [
       { label: 'Dashboard', to: '/dashboard', icon: LayoutDashboard, module: 'dashboard' },
       // The two daily entries: everything else updates from these.
       { label: 'Purchase Entry', to: '/purchasing/entry', icon: PackagePlus, module: 'purchasing' },
-      // EXTRA_PURCHASE_REMOVED 2026-12-01: Excel import/export now lives on Purchase Entry, Billing and Stock Adjustment.
+      // EXTRA_PURCHASE_REMOVED 2026-12-01: Excel import/export now lives on Purchase Entry, Billing and Stock Entry.
       { label: 'Billing (Sales Entry)', to: '/pos', icon: ShoppingCart, module: 'pos' },
       { label: 'Data Entry', to: '/data-entry', icon: FilePlus2, module: 'dashboard' },
       { label: 'ITR Analysis', to: '/analytics/itr', icon: RefreshCcw, module: 'dashboard.inventory' },
@@ -52,7 +52,7 @@ export const NAV_SECTIONS = [
     items: [
       { label: 'Rack Locator', to: '/inventory/racks', icon: MapPin, module: 'inventory' },
       { label: 'Stock Overview', to: '/inventory/overview', icon: Boxes, module: 'inventory' },
-      { label: 'Stock Adjustment', to: '/inventory/adjustment', icon: SlidersHorizontal, module: 'inventory' },
+      { label: 'Stock Entry', to: '/inventory/adjustment', icon: SlidersHorizontal, module: 'inventory' },
       { label: 'Stock Ledger', to: '/inventory/ledger', icon: ScrollText, module: 'inventory' },
       { label: 'Low Stock', to: '/inventory/low-stock', icon: AlertTriangle, module: 'inventory' },
       { label: 'Expiry Management', to: '/inventory/expiry-management', icon: CalendarClock, module: 'inventory' },

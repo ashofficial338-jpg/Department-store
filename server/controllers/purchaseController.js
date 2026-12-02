@@ -88,8 +88,16 @@ export async function purchasableVendor(vendorId) {
   return v;
 }
 
+// Optional expected delivery date on a Purchase Order (blank = none).
+function deliveryDate(v) {
+  if (v === undefined || v === null || v === '') return undefined;
+  const d = new Date(v);
+  if (Number.isNaN(d.getTime())) throw new ApiError(400, 'Delivery date is not a valid date.');
+  return d;
+}
+
 export const createPurchase = catchAsync(async (req, res) => {
-  const { vendor, items = [], notes, approve = true } = req.body;
+  const { vendor, items = [], notes, approve = true, expectedDeliveryDate } = req.body;
   const store = await mainStoreId(); // single department store receives every purchase
   const distributionCenter = undefined;
   const v = await purchasableVendor(vendor);
@@ -103,6 +111,7 @@ export const createPurchase = catchAsync(async (req, res) => {
     poNumber, vendor, store, distributionCenter, ...built,
     invoicedAmount: 0, // nothing is payable until a Purchase Invoice is raised
     status: canApprove ? 'approved' : 'draft', orderedBy: req.user._id, notes: notes ? String(notes).slice(0, 500) : undefined,
+    expectedDeliveryDate: deliveryDate(expectedDeliveryDate),
     ...(canApprove ? { approvedBy: req.user._id, approvedAt: new Date() } : {}),
   });
   await rememberBrands(built.items);
@@ -135,7 +144,8 @@ const poSnapshot = (po) => ({
 export const updatePurchase = catchAsync(async (req, res) => {
   const po = await editablePurchase(req.params.id);
   const before = poSnapshot(po);
-  const { vendor, items, notes } = req.body;
+  const { vendor, items, notes, expectedDeliveryDate } = req.body;
+  if (expectedDeliveryDate !== undefined) po.expectedDeliveryDate = deliveryDate(expectedDeliveryDate);
   if (vendor && String(vendor) !== String(po.vendor)) {
     await purchasableVendor(vendor);
     po.vendor = vendor;

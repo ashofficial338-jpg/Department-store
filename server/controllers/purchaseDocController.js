@@ -1,5 +1,3 @@
-import Purchase from '../models/Purchase.js';
-import PurchaseInvoice from '../models/PurchaseInvoice.js';
 import PurchaseReturn from '../models/PurchaseReturn.js';
 import ExtraPurchase from '../models/ExtraPurchase.js';
 import ExtraPurchaseImport from '../models/ExtraPurchaseImport.js';
@@ -7,19 +5,17 @@ import Settings from '../models/Settings.js';
 import ApiError from '../utils/ApiError.js';
 import catchAsync from '../utils/catchAsync.js';
 import { requireId, oneOf } from '../utils/validate.js';
-import { invoiceDue } from '../utils/payables.js';
 import { buildDocumentPdf, money, num } from '../utils/purchaseDocPdf.js';
 import { shopBrand } from '../utils/shopBrand.js';
+import { sendDocument } from '../utils/docs/index.js';
+import { PO_STATUS_LABEL } from '../utils/docs/purchaseOrder.js';
+
+export { PO_STATUS_LABEL };
 
 // GET /purchases/print/:kind/:id - printable A4 PDF of a Purchase Order, Purchase Invoice, Purchase Return or
 // Extra Purchase import / record. Shown inline (preview + print); ?download=1 downloads it.
+// Purchase Orders and Invoices use their own templates (utils/docs) and also export to Excel (?format=xlsx).
 
-// Status words used on screen and on paper for orders.
-export const PO_STATUS_LABEL = {
-  draft: 'Draft', approved: 'Pending', ordered: 'Pending', partially_invoiced: 'Partially Received', partially_received: 'Partially Received',
-  invoiced: 'Completed', received: 'Completed', cancelled: 'Cancelled',
-};
-const INVOICE_STATUS_LABEL = { pending_receipt: 'Goods pending', partially_received: 'Partly received', received: 'Received', cancelled: 'Cancelled' };
 const RETURN_STATUS_LABEL = { pending_dispatch: 'Pending dispatch', partially_dispatched: 'Partly sent', dispatched: 'Sent back', cancelled: 'Cancelled' };
 
 const LINE_COLUMNS = [
@@ -38,44 +34,6 @@ const supplierParty = (v, heading = 'Supplier') => ({
   lines: [v?.address, v?.phone && `Phone: ${v.phone}`, v?.gstin && `GSTIN: ${v.gstin}`],
 });
 const lineDesc = (l) => [l.product?.name || l.productName || 'Item', l.brand?.name ? `(${l.brand.name})` : ''].filter(Boolean).join(' ');
-const docLines = (items, { qtyKey = 'quantity' } = {}) => items.map((l, i) => ({
-  sn: i + 1, desc: lineDesc(l), qty: `${num(l[qtyKey])} ${l.unit || ''}`.trim(), rate: money(l.listPrice ?? l.unitPrice),
-  disc: l.discountPercent ? num(l.discountPercent, 2) : '', gst: num(l.gstRate || 0, 2),
-  amount: money(l.totalAmount ?? (l[qtyKey] || 0) * (l.unitPrice || 0)),
-}));
-
-async function orderDoc(id) {
-  const po = await Purchase.findById(id).populate('vendor').populate('items.product', 'name sku').populate('items.brand', 'name').lean();
-  if (!po) throw new ApiError(404, 'Purchase order not found.');
-  return {
-    title: 'Purchase Order', number: po.poNumber, date: po.createdAt, status: PO_STATUS_LABEL[po.status] || po.status,
-    party: supplierParty(po.vendor, 'Order to'),
-    refs: [['PO number', po.poNumber], ['Order date', new Date(po.createdAt).toLocaleDateString('en-IN')], ['Supplier bill(s)', po.invoiceNumber]],
-    columns: LINE_COLUMNS, rows: docLines(po.items),
-    totals: [['Subtotal', money(po.subtotal)], ['GST', money(po.taxAmount)], ['Grand total', money(po.grandTotal), true]],
-    notes: po.notes, footer: 'Purchase Order - goods are added to stock only when they are invoiced / received.',
-  };
-}
-
-async function invoiceDocData(id) {
-  const inv = await PurchaseInvoice.findById(id).populate('vendor').populate('items.product', 'name sku').populate('items.brand', 'name').lean();
-  if (!inv) throw new ApiError(404, 'Purchase invoice not found.');
-  const disc = inv.items.reduce((t, l) => t + (l.listPrice ? (l.listPrice - l.unitPrice) * l.quantity : 0), 0);
-  return {
-    title: 'Purchase Invoice', number: inv.invoiceNumber, date: inv.invoiceDate || inv.createdAt, status: INVOICE_STATUS_LABEL[inv.status] || inv.status,
-    party: supplierParty(inv.vendor),
-    refs: [['Supplier bill no.', inv.vendorInvoiceNumber], ['PO reference', inv.poNumber], ['Invoice date', new Date(inv.invoiceDate || inv.createdAt).toLocaleDateString('en-IN')]],
-    columns: LINE_COLUMNS, rows: docLines(inv.items),
-    totals: [
-      ['Subtotal', money(inv.subtotal)], ...(disc > 0.004 ? [['Discount (in rates)', money(disc)]] : []), ['GST', money(inv.taxAmount)],
-      ['Grand total', money(inv.grandTotal), true],
-      ...(inv.returnedAmount ? [['Returned', money(inv.returnedAmount)]] : []),
-      ...(inv.amountPaid ? [['Paid', money(inv.amountPaid)]] : []),
-      ...(inv.status !== 'cancelled' ? [['Balance due', money(invoiceDue(inv))]] : []),
-    ],
-    notes: inv.notes,
-  };
-}
 
 async function returnDoc(id) {
   const ret = await PurchaseReturn.findById(id).populate('vendor').populate('items.product', 'name sku').populate('items.brand', 'name')
@@ -133,10 +91,13 @@ async function extraRecordDoc(id) {
   };
 }
 
-const BUILDERS = { order: orderDoc, invoice: invoiceDocData, return: returnDoc, 'extra-import': extraImportDoc, extra: extraRecordDoc };
+const BUILDERS = { return: returnDoc, 'extra-import': extraImportDoc, extra: extraRecordDoc };
+const TEMPLATES = { order: 'purchase-order', invoice: 'purchase-invoice' };
 
 export const printPurchaseDoc = catchAsync(async (req, res) => {
-  const kind = oneOf(req.params.kind, Object.keys(BUILDERS), 'Document type');
+  const kind = oneOf(req.params.kind, [...Object.keys(TEMPLATES), ...Object.keys(BUILDERS)], 'Document type');
+  if (TEMPLATES[kind]) return sendDocument(req, res, TEMPLATES[kind]);
+  if (req.query.format && req.query.format !== 'pdf') throw new ApiError(400, 'This document is available as PDF only.');
   requireId(req.params.id, 'Document');
   const data = await BUILDERS[kind](req.params.id);
   const settings = (await Settings.findOne().lean()) || {};

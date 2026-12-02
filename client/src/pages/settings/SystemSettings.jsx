@@ -40,6 +40,10 @@ export function SystemSettings() {
             onChange={(e) => setForm((s) => ({ ...s, shortName: e.target.value }))} hint="Browser tab and logo badges. Blank = Shop Name." />
         </div>
         <Textarea label="Address" value={form.address} onChange={(e) => setForm((s) => ({ ...s, address: e.target.value }))} />
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <Input label="Phone" value={form.phone || ''} onChange={(e) => setForm((s) => ({ ...s, phone: e.target.value }))} hint="Printed on invoices and documents." />
+          <Input label="Email" type="email" value={form.email || ''} onChange={(e) => setForm((s) => ({ ...s, email: e.target.value }))} />
+        </div>
         <div className="grid grid-cols-2 gap-4">
           <Input label="GSTIN" value={form.gstin} onChange={(e) => setForm((s) => ({ ...s, gstin: e.target.value }))} />
           <Input label="PAN" value={form.pan} onChange={(e) => setForm((s) => ({ ...s, pan: e.target.value }))} />

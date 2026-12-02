@@ -25,9 +25,19 @@ const inventoryTransactionSchema = new mongoose.Schema(
     referenceNumber: { type: String },
     notes: { type: String },
     user: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+    // Stock Entry / Excel stock upload details (optional): purchase price per stock unit and where the stock came from.
+    unitCost: { type: Number, min: 0 },
+    supplier: { type: mongoose.Schema.Types.ObjectId, ref: 'Vendor' },
+    supplierName: { type: String, trim: true },
+    // One id per entry from the screen / per upload row: the same entry can never be posted twice.
+    requestId: { type: String, trim: true, maxlength: 120 },
+    // When the entry was actually recorded (createdAt is the entry date, which may be back-dated).
+    recordedAt: { type: Date, default: Date.now },
   },
   { timestamps: true }
 );
+
+inventoryTransactionSchema.index({ requestId: 1 }, { unique: true, partialFilterExpression: { requestId: { $type: 'string' } } });
 
 inventoryTransactionSchema.index({ product: 1, createdAt: -1 });
 inventoryTransactionSchema.index({ type: 1 });

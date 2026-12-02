@@ -3,6 +3,7 @@ import toast from 'react-hot-toast';
 import { PageHeader, DataTable, Button, Modal, SearchBox, Select } from '../../components/ui/index.js';
 import { salesService } from '../../services/index.js';
 import { formatCurrency, formatDate } from '../../utils/format.js';
+import { DocumentPreview, PrintButton } from '../../components/DocumentPreview.jsx';
 
 export function SalesReturns() {
   const [rows, setRows] = useState([]);
@@ -13,6 +14,8 @@ export function SalesReturns() {
   const [selectedSale, setSelectedSale] = useState(null);
   const [returnQty, setReturnQty] = useState({});
   const [restockStatus, setRestockStatus] = useState({});
+  const [reasons, setReasons] = useState({});
+  const [doc, setDoc] = useState(null);
   const [refundMethod, setRefundMethod] = useState('cash');
   const [saving, setSaving] = useState(false);
 
@@ -30,7 +33,7 @@ export function SalesReturns() {
   async function selectSale(sale) {
     const res = await salesService.getOne(sale._id);
     setSelectedSale(res.data);
-    setReturnQty({}); setRestockStatus({});
+    setReturnQty({}); setRestockStatus({}); setReasons({});
   }
 
   async function handleSubmit(e) {
@@ -39,7 +42,7 @@ export function SalesReturns() {
     const items = selectedSale.items
       .map((it, i) => ({ it, i }))
       .filter(({ i }) => Number(returnQty[i]) > 0)
-      .map(({ i }) => ({ lineIndex: i, quantity: Number(returnQty[i]), restockStatus: restockStatus[i] || 'restocked' }));
+      .map(({ i }) => ({ lineIndex: i, quantity: Number(returnQty[i]), restockStatus: restockStatus[i] || 'restocked', reason: reasons[i]?.trim() || undefined }));
     if (!items.length) { toast.error('Enter a return quantity for at least one item.'); return; }
     setSaving(true);
     try {
@@ -48,6 +51,7 @@ export function SalesReturns() {
       toast.success(r.dueAdjusted > 0 ? `Return saved: ${formatCurrency(r.dueAdjusted)} taken off the amount due, ${formatCurrency(r.refundPaid)} refunded.` : 'Sales return processed.');
       setCreateOpen(false); setSelectedSale(null); setInvoiceSearch('');
       load();
+      setDoc({ kind: 'sales-return', id: r._id, title: `Sales Return ${r.returnNumber}` });
     } catch (err) { toast.error(err.message); } finally { setSaving(false); }
   }
 
@@ -67,6 +71,7 @@ export function SalesReturns() {
           { key: 'totalRefund', header: 'Return value', render: (r) => formatCurrency(r.totalRefund) },
           { key: 'dueAdjusted', header: 'Off amount due', render: (r) => (r.dueAdjusted > 0 ? formatCurrency(r.dueAdjusted) : '-') },
           { key: 'refundPaid', header: 'Refunded', render: (r) => `${formatCurrency(r.refundPaid ?? r.totalRefund)} ${String(r.refundMethod || '').replace('_', ' ')}` },
+          { key: 'doc', header: '', render: (r) => <PrintButton kind="sales-return" id={r._id} title={`Sales Return ${r.returnNumber}`} label="Print" /> },
         ]}
       />
 
@@ -90,7 +95,7 @@ export function SalesReturns() {
           <form id="sr-form" onSubmit={handleSubmit} className="space-y-4">
             <p className="text-sm">Returning against <strong>{selectedSale.invoiceNumber}</strong>{selectedSale.amountDue > 0 ? <span className="text-rose-600"> &middot; {formatCurrency(selectedSale.amountDue)} still due on this bill - the return is first taken off that</span> : null}</p>
             <table className="w-full text-sm">
-              <thead><tr className="text-xs" style={{ color: 'var(--text-muted)' }}><th className="text-left py-1">Item</th><th className="text-right">Sold Qty</th><th className="text-right">Return Qty</th><th className="text-right">Restock?</th></tr></thead>
+              <thead><tr className="text-xs" style={{ color: 'var(--text-muted)' }}><th className="text-left py-1">Item</th><th className="text-right">Sold Qty</th><th className="text-right">Return Qty</th><th className="text-right">Restock?</th><th className="text-left pl-2">Reason</th></tr></thead>
               <tbody>
                 {selectedSale.items.map((it, idx) => {
                   const pid = idx;
@@ -110,6 +115,11 @@ export function SalesReturns() {
                           <option value="damaged">Damaged</option>
                         </select>
                       </td>
+                      <td className="pl-2">
+                        <input type="text" maxLength={200} placeholder="e.g. Damaged packaging" value={reasons[pid] || ''}
+                          onChange={(e) => setReasons((s) => ({ ...s, [pid]: e.target.value }))}
+                          className="w-full min-w-[9rem] rounded border px-1.5 py-1 text-xs" style={{ borderColor: 'var(--border-subtle)' }} />
+                      </td>
                     </tr>
                   );
                 })}
@@ -121,6 +131,7 @@ export function SalesReturns() {
           </form>
         )}
       </Modal>
+      <DocumentPreview doc={doc} onClose={() => setDoc(null)} />
     </div>
   );
 }

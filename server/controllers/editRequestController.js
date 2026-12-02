@@ -26,7 +26,7 @@ const pickKeys = (obj, keys) => Object.fromEntries(keys.filter((k) => obj && obj
 const ENTITIES = {
   Purchase: {
     module: 'purchasing', model: Purchase, label: (d) => d.poNumber,
-    fields: ['vendor', 'items', 'notes'], update: updatePurchase, remove: cancelPurchase,
+    fields: ['vendor', 'items', 'notes', 'expectedDeliveryDate'], update: updatePurchase, remove: cancelPurchase,
     snapshot: (d) => pickKeys(d, ['vendor', 'notes', 'grandTotal', 'status', 'items']),
   },
   Product: {

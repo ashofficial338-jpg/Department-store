@@ -17,6 +17,10 @@ const excelImportSchema = new mongoose.Schema(
     failed: { type: Number, default: 0 },
     documents: { type: Number, default: 0 }, // purchases / bills created
     totalValue: { type: Number, default: 0 },
+    // 'stock-upload' = the bulk Stock Upload template (Inventory > Stock Entry); blank = the general Excel import.
+    source: { type: String, trim: true },
+    // Stock Upload summary: { valid, invalid, newProducts, existingProducts, totalQuantity, posted, failedRows }.
+    stats: { type: mongoose.Schema.Types.Mixed },
     uploadedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     importedAt: Date,
   },

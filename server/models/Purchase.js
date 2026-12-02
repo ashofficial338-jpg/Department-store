@@ -56,6 +56,7 @@ const purchaseSchema = new mongoose.Schema(
     approvedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     approvedAt: { type: Date },
     notes: { type: String },
+    expectedDeliveryDate: { type: Date }, // optional, printed on the Purchase Order
   },
   { timestamps: true }
 );

@@ -10,6 +10,9 @@ const settingsSchema = new mongoose.Schema(
     logo: { type: String, default: '' },
     address: { type: String, default: '' },
     gstin: { type: String, default: '' },
+    // Shop contact details printed on invoices and other documents (optional).
+    phone: { type: String, default: '', trim: true },
+    email: { type: String, default: '', trim: true, lowercase: true },
     pan: { type: String, default: '' },
     currency: { type: String, default: 'INR' },
     currencySymbol: { type: String, default: '₹' },

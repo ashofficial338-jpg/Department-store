@@ -5,6 +5,7 @@ import { salesService } from '../../services/index.js';
 import { useDebounce } from '../../hooks/useDebounce.js';
 import { formatCurrency, formatDateTime } from '../../utils/format.js';
 import SalePaymentPanel from '../../components/sales/SalePaymentPanel.jsx';
+import { PrintButton } from '../../components/DocumentPreview.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { isAdmin } from '../../utils/permissions.js';
 
@@ -66,7 +67,7 @@ export function SalesInvoices() {
           <div>
             <div className="flex justify-between text-sm mb-4">
               <span>Customer: <strong>{detail.customer?.name || 'Walk-in'}</strong></span>
-              <StatusBadge status={detail.status} />
+              <span className="inline-flex items-center gap-2"><StatusBadge status={detail.status} /><PrintButton kind="sales-invoice" id={detail._id} title={`Invoice ${detail.invoiceNumber}`} /></span>
             </div>
             <table className="w-full text-sm mb-4">
               <thead><tr className="text-xs" style={{ color: 'var(--text-muted)' }}><th className="text-left py-1">Item</th><th className="text-right">Qty</th><th className="text-right">Price</th><th className="text-right">Total</th></tr></thead>

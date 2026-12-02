@@ -9,7 +9,7 @@ function cellContent(value) {
   return typeof value === 'string' && NEGATIVE_AMOUNT.test(value) ? <span className="amount-negative">{value}</span> : value;
 }
 
-export function DataTable({ columns, rows, loading, emptyTitle = 'No records found.', emptyDescription, emptyAction, pagination, onRowClick, keyField = '_id' }) {
+export function DataTable({ columns, rows, loading, emptyTitle = 'No records found.', emptyDescription, emptyAction, pagination, onRowClick, keyField = '_id', rowClassName }) {
   if (loading) {
     return (
       <div className="surface-card rounded-xl2 p-5 shadow-premium">
@@ -49,7 +49,7 @@ export function DataTable({ columns, rows, loading, emptyTitle = 'No records fou
               <tr
                 key={row[keyField] ?? i}
                 onClick={() => onRowClick?.(row)}
-                className={onRowClick ? 'cursor-pointer hover:!bg-[var(--gold-tint)] focus-visible:!bg-[var(--gold-tint)]' : undefined}
+                className={[onRowClick ? 'cursor-pointer hover:!bg-[var(--gold-tint)] focus-visible:!bg-[var(--gold-tint)]' : '', rowClassName?.(row) || ''].join(' ').trim() || undefined}
                 tabIndex={onRowClick ? 0 : undefined}
                 onKeyDown={onRowClick ? (e) => { if (e.key === 'Enter') onRowClick(row); } : undefined}
                 style={{ borderBottom: '1px solid var(--border-subtle)' }}

@@ -30,6 +30,7 @@ import databaseRoutes from './databaseRoutes.js';
 import editRequestRoutes from './editRequestRoutes.js';
 import purchaseAnalysisRoutes from './purchaseAnalysisRoutes.js';
 import excelImportRoutes from './excelImportRoutes.js';
+import stockUploadRoutes from './stockUploadRoutes.js';
 import purchaseReportRoutes from './purchaseReportRoutes.js';
 import tradeRoutes from './tradeRoutes.js';
 
@@ -65,6 +66,7 @@ router.use('/database', databaseRoutes);
 router.use('/edit-requests', editRequestRoutes);
 router.use('/purchase-analysis', purchaseAnalysisRoutes);
 router.use('/excel-import', excelImportRoutes);
+router.use('/stock-upload', stockUploadRoutes);
 router.use('/purchase-reports', purchaseReportRoutes);
 router.use('/trade', tradeRoutes);
 

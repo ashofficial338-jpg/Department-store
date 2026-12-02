@@ -29,9 +29,10 @@ const EMPTY_FILTERS = { search: '', vendor: '', status: '', paymentStatus: '', f
 const SORTS = [{ value: 'date', label: 'Date' }, { value: 'total', label: 'Total' }, { value: 'paid', label: 'Paid' }, { value: 'poNumber', label: 'PO #' }, { value: 'status', label: 'Status' }];
 const EDITABLE = ['draft', 'approved', 'ordered'];
 
-const toPayload = (vendor, lines, notes) => ({
+const toPayload = (vendor, lines, notes, delivery) => ({
   vendor,
   notes: notes || undefined,
+  expectedDeliveryDate: delivery || '',
   items: lines.map((l) => ({ product: l.product._id, brand: l.brand || undefined, unit: l.unit || undefined, quantity: Number(l.quantity), unitPrice: l.unitPrice === '' ? 0 : Number(l.unitPrice), gstRate: Number(l.gstRate) || 0 })),
 });
 
@@ -53,6 +54,7 @@ export function PurchaseOrders() {
   const [vendor, setVendor] = useState('');
   const [lines, setLines] = useState([]);
   const [notes, setNotes] = useState('');
+  const [delivery, setDelivery] = useState('');
   const [reason, setReason] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -84,13 +86,13 @@ export function PurchaseOrders() {
   const setFilter = (next) => { setFilters(next); setPage(1); };
 
   function openCreate() {
-    setForm({ mode: 'create' }); setVendor(''); setLines([]); setNotes(''); setReason('');
+    setForm({ mode: 'create' }); setVendor(''); setLines([]); setNotes(''); setDelivery(''); setReason('');
   }
 
   async function openEdit(po, mode) {
     setDetail(null);
     setForm({ mode, po });
-    setVendor(idOf(po.vendor)); setNotes(po.notes || ''); setReason('');
+    setVendor(idOf(po.vendor)); setNotes(po.notes || ''); setDelivery(po.expectedDeliveryDate ? String(po.expectedDeliveryDate).slice(0, 10) : ''); setReason('');
     const initial = po.items.map((it) => ({
       uid: newUid(), product: it.product, brand: idOf(it.brand), brandOptions: it.brand?._id ? [{ brandId: it.brand._id, brandName: it.brand.name }] : [],
       unit: it.unit || '', quantity: it.quantity, unitPrice: it.unitPrice, gstRate: it.gstRate || 0,
@@ -103,7 +105,7 @@ export function PurchaseOrders() {
     if (!vendor) { toast.error('Select a supplier (or add a new one).'); return; }
     if (!lines.length) { toast.error('Add at least one product.'); return; }
     if (lines.some((l) => !(Number(l.quantity) > 0))) { toast.error('Every line needs a quantity.'); return; }
-    const payload = toPayload(vendor, lines, notes);
+    const payload = toPayload(vendor, lines, notes, delivery);
     setSaving(true);
     try {
       if (form.mode === 'create') {
@@ -227,6 +229,7 @@ export function PurchaseOrders() {
             <VendorField vendors={vendors} value={vendor} onChange={setVendor}
               onCreated={(v) => { loadVendors().then(() => setVendor(v._id)); setVendors((prev) => (prev.some((x) => x._id === v._id) ? prev : [...prev, v])); setVendor(v._id); }} />
             <PurchaseLines lines={lines} setLines={setLines} units={units} />
+            <Input type="date" label="Expected delivery date (optional)" value={delivery} onChange={(e) => setDelivery(e.target.value)} className="max-w-xs" />
             <Textarea label="Notes (optional)" rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={500} />
             {form.mode === 'request' && (
               <Textarea label="Reason for the change (for the administrator)" required={fieldRules.req('editRequest', 'reason')} rows={2} value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} />
@@ -268,6 +271,7 @@ export function PurchaseOrders() {
                 </tbody>
               </table>
             </div>
+            {detail.expectedDeliveryDate && <p className="text-sm"><span style={{ color: 'var(--text-muted)' }}>Expected delivery:</span> {formatDate(detail.expectedDeliveryDate)}</p>}
             {detail.notes && <p className="text-sm"><span style={{ color: 'var(--text-muted)' }}>Notes:</span> {detail.notes}</p>}
 
             {detail.invoices?.length > 0 && (

@@ -96,6 +96,26 @@ export const inventoryService = {
   stockReportOptions: () => api.get('/inventory/report/options').then((r) => r.data),
   stockReport: (params) => api.get('/inventory/report', { params }).then((r) => r.data),
   exportStockReport: (params, format) => downloadFile('/inventory/report/export', { ...params, format }, `stock-report.${format}`),
+  // Stock Entry: Opening Stock / Stock Addition / Stock Adjustment / Damaged Stock.
+  stockEntry: (payload) => api.post('/inventory/stock-entry', payload).then((r) => r.data),
+  stockEntries: (params) => api.get('/inventory/stock-entries', { params }).then((r) => r.data),
+  // Stock Overview dashboard (same figures as Low Stock / Expiry / Stock Reports) and stock-movement export.
+  dashboard: () => api.get('/inventory/dashboard', { timeout: 60000 }).then((r) => r.data),
+  exportLedger: (params, format) => downloadFile('/inventory/ledger/export', { ...params, format }, `stock-movements.${format}`),
+};
+
+// Bulk Stock Upload (Excel): template, upload -> preview, confirm, history, error report.
+export const stockUploadService = {
+  template: () => downloadFile('/stock-upload/template', {}, 'stock-upload-template.xlsx'),
+  upload: (file) => {
+    const form = new FormData();
+    form.append('file', file);
+    return api.post('/stock-upload/upload', form, { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 180000 }).then((r) => r.data);
+  },
+  confirm: (id) => api.post(`/stock-upload/${id}/confirm`, {}, { timeout: 300000 }).then((r) => r.data),
+  cancel: (id) => api.delete(`/stock-upload/${id}`).then((r) => r.data),
+  history: (params) => api.get('/stock-upload/history', { params }).then((r) => r.data),
+  errorReport: (id) => downloadFile(`/stock-upload/${id}/errors`, {}, 'stock-upload-errors.xlsx'),
 };
 
 export const dcService = {
@@ -166,8 +186,13 @@ export const purchaseService = {
 };
 
 // Printable PDFs (shown in DocumentPreview).
+// Business documents: purchase kinds (order | invoice | return | extra | extra-import) and sales kinds
+// (sales-invoice | sales-return). Purchase Order, Purchase Invoice, Sales Invoice and Sales Return also export to Excel.
+const DOC_URL = { 'sales-invoice': (id) => `/sales/print/invoice/${id}`, 'sales-return': (id) => `/sales/print/return/${id}` };
+export const EXCEL_DOC_KINDS = ['order', 'invoice', 'sales-invoice', 'sales-return'];
 export const docService = {
   purchaseDoc: (kind, id) => api.get(`/purchases/print/${kind}/${id}`, { responseType: 'blob' }).then((r) => r.data),
+  document: (kind, id, format = 'pdf') => api.get(DOC_URL[kind] ? DOC_URL[kind](id) : `/purchases/print/${kind}/${id}`, { params: { format }, responseType: 'blob' }).then((r) => r.data),
   pdf: (url, params) => api.get(url, { params: { ...params, format: 'pdf' }, responseType: 'blob' }).then((r) => r.data),
 };
 

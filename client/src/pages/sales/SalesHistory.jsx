@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { Pencil } from 'lucide-react';
 import { PageHeader, DataTable, StatusBadge, Modal, Button } from '../../components/ui/index.js';
+import { PrintButton } from '../../components/DocumentPreview.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { isAdmin } from '../../utils/permissions.js';
 import { FilterPanel, cleanParams } from '../../components/ui/FilterPanel.jsx';
@@ -111,7 +112,7 @@ export function SalesHistory() {
           <div className="space-y-4">
             <div className="flex flex-wrap justify-between gap-2 text-sm">
               <span>Customer: <strong>{detail.customer?.name || 'Walk-in'}</strong>{detail.customer?.phone ? ` (${detail.customer.phone})` : ''} &middot; {formatDateTime(detail.createdAt)}</span>
-              <StatusBadge status={detail.status} />
+              <span className="inline-flex items-center gap-2"><StatusBadge status={detail.status} /><PrintButton kind="sales-invoice" id={detail._id} title={`Invoice ${detail.invoiceNumber}`} /></span>
             </div>
             <table className="w-full text-sm">
               <thead><tr className="text-xs" style={{ color: 'var(--text-muted)' }}><th className="text-left py-1">Item</th><th className="text-right">Qty</th><th className="text-right">Rate</th><th className="text-right">Amount</th></tr></thead>
