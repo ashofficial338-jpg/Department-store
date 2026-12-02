@@ -329,6 +329,7 @@ export const auditLogService = {
 
 export const settingsService = {
   get: () => api.get('/settings').then((r) => r.data),
+  brand: () => api.get('/settings/brand').then((r) => r.data),
   update: (payload) => api.put('/settings', payload).then((r) => r.data),
   fieldRules: () => api.get('/settings/field-rules').then((r) => r.data),
   updateFieldRules: (rules) => api.put('/settings/field-rules', { rules }).then((r) => r.data),

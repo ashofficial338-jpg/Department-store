@@ -3,7 +3,10 @@ import mongoose from 'mongoose';
 // Singleton settings document (findOne with no filter always returns this one doc).
 const settingsSchema = new mongoose.Schema(
   {
-    companyName: { type: String, default: 'ARKA MART' },
+    // Shop Name: printed on every invoice, receipt, PDF and report and shown across the app (see utils/shopBrand.js).
+    companyName: { type: String, default: 'ARKA MART', trim: true },
+    // Short Name: used where space is tight (browser tab, logo badges). Blank = use the Shop Name.
+    shortName: { type: String, default: '', trim: true, maxlength: 20 },
     logo: { type: String, default: '' },
     address: { type: String, default: '' },
     gstin: { type: String, default: '' },

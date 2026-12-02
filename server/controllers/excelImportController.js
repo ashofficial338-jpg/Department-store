@@ -27,6 +27,7 @@ import { loadCustomUnits } from './productController.js';
 import { applyStockDelta, recordInventoryTransaction } from './inventoryController.js';
 import { adoptUnits, prepareEntry, postEntry } from './purchaseEntryController.js';
 import { createSimpleBillDoc } from './salesController.js';
+import { getShopBrand } from '../utils/shopBrand.js';
 
 // ---------- Excel Import / Export for Purchase, Sale and Stock Entry ----------
 // Template -> fill ANY columns (none is mandatory) -> upload -> preview (edit anything, choose / create the item)
@@ -530,7 +531,7 @@ export const listFields = catchAsync(async (req, res) => {
 async function workbook(kind, rows = []) {
   const { fields, help, title } = KINDS[kind];
   const wb = new ExcelJS.Workbook();
-  wb.creator = 'ARKA MART';
+  wb.creator = (await getShopBrand()).name;
   const ws = wb.addWorksheet(title);
   ws.columns = fields.map((f) => ({ header: f.label, key: f.key, width: f.width }));
   ws.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };

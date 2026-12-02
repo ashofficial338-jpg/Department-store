@@ -3,6 +3,7 @@ import { Outlet, useLocation } from 'react-router-dom';
 import PageLoader from '../components/ui/PageLoader.jsx';
 import { AnimatePresence, motion } from 'framer-motion';
 import Sidebar from './Sidebar.jsx';
+import { useShopBrand } from '../context/ShopBrandContext.jsx';
 import Header from './Header.jsx';
 import RouteErrorBoundary from '../components/RouteErrorBoundary.jsx';
 
@@ -24,6 +25,7 @@ function RouteProgress({ routeKey }) {
 }
 
 export function DashboardLayout() {
+  const { shopName } = useShopBrand();
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('aurelia_sidebar_collapsed') === 'true');
   const [mobileOpen, setMobileOpen] = useState(false);
   const location = useLocation();
@@ -56,7 +58,7 @@ export function DashboardLayout() {
           </div>
         </main>
         <footer className="px-4 md:px-8 pb-6 max-w-[1600px] w-full mx-auto text-[11px] flex items-center justify-between no-print" style={{ color: 'var(--text-muted)' }}>
-          <span>© {new Date().getFullYear()} ARKA MART</span>
+          <span>© {new Date().getFullYear()} {shopName}</span>
           <span className="hidden sm:inline">Department Store Management</span>
         </footer>
       </div>

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import PDFDocument from 'pdfkit';
+import { monogram } from './shopBrand.js';
 
 // A4 business document (Purchase Order, Purchase Invoice, Purchase Return, Extra Purchase) drawn with pdfkit.
 // The screen preview shows this same PDF, so preview, print and download always look identical.
@@ -28,7 +29,7 @@ function logoImage(logo) {
 
 export function buildDocumentPdf(doc) {
   return new Promise((resolve, reject) => {
-    const pdf = new PDFDocument({ size: 'A4', margin: 40, bufferPages: true, info: { Title: `${doc.title} ${doc.number || ''}`.trim() } });
+    const pdf = new PDFDocument({ size: 'A4', margin: 40, bufferPages: true, info: { Title: `${doc.title} ${doc.number || ''}`.trim(), Author: doc.company?.companyName || '' } });
     const chunks = [];
     pdf.on('data', (c) => chunks.push(c));
     pdf.on('end', () => resolve(Buffer.concat(chunks)));
@@ -49,10 +50,10 @@ export function buildDocumentPdf(doc) {
     } catch { /* unreadable image: no logo */ }
     if (textX === L) {
       pdf.roundedRect(L, top, 46, 46, 8).fill(brand);
-      pdf.fillColor('#FFFFFF').font('Helvetica-Bold').fontSize(22).text(clean(c.companyName || 'A').charAt(0).toUpperCase(), L, top + 12, { width: 46, align: 'center' });
+      pdf.fillColor('#FFFFFF').font('Helvetica-Bold').fontSize(22).text(clean(monogram(c.shortName || c.companyName)), L, top + 14, { width: 46, align: 'center' });
       textX = L + 56;
     }
-    pdf.fillColor(ink).font('Helvetica-Bold').fontSize(15).text(clean(c.companyName || 'ARKA MART'), textX, top, { width: W * 0.55 - (textX - L) });
+    pdf.fillColor(ink).font('Helvetica-Bold').fontSize(15).text(clean(c.companyName), textX, top, { width: W * 0.55 - (textX - L) });
     pdf.font('Helvetica').fontSize(8.5).fillColor(muted);
     for (const t of [c.address, c.gstin ? `GSTIN: ${c.gstin}` : '', c.pan ? `PAN: ${c.pan}` : ''].filter(Boolean)) pdf.text(clean(t), { width: W * 0.55 - (textX - L) });
     const leftBottom = pdf.y;
@@ -126,7 +127,7 @@ export function buildDocumentPdf(doc) {
     if (pdf.y + 60 > bottom()) pdf.addPage();
     const sy = Math.max(pdf.y + 30, bottom() - 30);
     pdf.moveTo(L + W - 170, sy).lineTo(L + W, sy).strokeColor(muted).lineWidth(0.6).stroke();
-    pdf.font('Helvetica').fontSize(8.5).fillColor(muted).text(`For ${clean(c.companyName || 'ARKA MART')}`, L + W - 170, sy - 26, { width: 170, align: 'center' });
+    pdf.font('Helvetica').fontSize(8.5).fillColor(muted).text(`For ${clean(c.companyName)}`, L + W - 170, sy - 26, { width: 170, align: 'center' });
     pdf.text('Authorised Signatory', L + W - 170, sy + 4, { width: 170, align: 'center' });
 
     // ---- footer on every page

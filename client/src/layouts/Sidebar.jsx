@@ -5,6 +5,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { ChevronsLeft, ChevronsRight, ChevronDown, Search, X } from 'lucide-react';
 import NAV_SECTIONS from '../routes/navConfig.js';
 import { useAuth } from '../context/AuthContext.jsx';
+import { useShopBrand } from '../context/ShopBrandContext.jsx';
 import { hasPermission } from '../utils/permissions.js';
 
 const OPEN_KEY = 'aurelia_sidebar_open_sections';
@@ -19,6 +20,7 @@ function loadOpenSections() {
 
 export function Sidebar({ collapsed, onToggle, mobileOpen, onMobileClose }) {
   const { user } = useAuth();
+  const { shopName, monogram } = useShopBrand();
   const { pathname } = useLocation();
   const [filter, setFilter] = useState('');
   const [openSections, setOpenSections] = useState(loadOpenSections);
@@ -52,12 +54,12 @@ export function Sidebar({ collapsed, onToggle, mobileOpen, onMobileClose }) {
       <div className="relative flex items-center justify-between gap-2.5 px-5 h-[72px] shrink-0">
         <div className="relative flex items-center gap-3">
           <div className="relative w-9 h-9 rounded-xl bg-gold-600 flex items-center justify-center font-display font-bold text-white shrink-0">
-            <span className="relative z-10 text-lg">A</span>
+            <span className={clsx('relative z-10', monogram.length > 1 ? 'text-sm' : 'text-lg')} title={shopName}>{monogram}</span>
             <span className="absolute inset-0 rounded-xl ring-1 ring-inset ring-white/40" />
           </div>
           {expanded && (
             <div className="leading-none">
-              <div className="font-display text-[15px] font-bold text-white tracking-[0.08em]">ARKA MART</div>
+              <div className="font-display text-[15px] font-bold text-white tracking-[0.08em] truncate max-w-[150px]" title={shopName}>{shopName}</div>
               <div className="text-[10px] tracking-[0.14em] uppercase text-graphite-400 mt-1">Department Store</div>
             </div>
           )}

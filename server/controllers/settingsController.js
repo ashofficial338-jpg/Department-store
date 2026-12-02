@@ -9,6 +9,7 @@ import {
 } from '../config/permissions.js';
 import { ensureRolePermissions, clearPermissionCache } from '../services/permissionService.js';
 import { FIELD_REGISTRY, getFieldRules, clearFieldRulesCache } from '../utils/fieldRules.js';
+import { getShopBrand } from '../utils/shopBrand.js';
 
 async function getOrCreateSettings() {
   let settings = await Settings.findOne();
@@ -40,8 +41,20 @@ export const getSettings = catchAsync(async (req, res) => {
   res.json({ success: true, data: settings });
 });
 
+// Shop Name / Short Name for the app shell. Public (no login) because the sign-in page shows the shop name too.
+export const getBrand = catchAsync(async (req, res) => {
+  const brand = await getShopBrand();
+  res.json({ success: true, data: { shopName: brand.name, shortName: brand.shortName } });
+});
+
 export const updateSettings = catchAsync(async (req, res) => {
   const settings = await getOrCreateSettings();
+  if (req.body.companyName !== undefined && !String(req.body.companyName).trim()) {
+    throw new ApiError(400, 'Shop Name is required.');
+  }
+  if (req.body.shortName !== undefined && String(req.body.shortName).trim().length > 20) {
+    throw new ApiError(400, 'Short Name must be 20 characters or fewer.');
+  }
   if (req.body.gstType !== undefined && !['intra', 'inter'].includes(req.body.gstType)) {
     throw new ApiError(400, 'GST type must be Intra-State or Inter-State.');
   }

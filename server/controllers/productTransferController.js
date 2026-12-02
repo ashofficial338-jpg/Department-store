@@ -12,6 +12,7 @@ import recordAudit from '../utils/audit.js';
 import { toCSV } from '../utils/csv.js';
 import { isFullAccessRole } from '../services/permissionService.js';
 import { invalidateProductCache } from '../services/reportEngine.js';
+import { getShopBrand } from '../utils/shopBrand.js';
 
 // Product import / export (Excel or CSV). One column layout is shared by export, the blank template
 // and import, so an exported file can be edited and imported straight back.
@@ -60,6 +61,7 @@ async function exportRows() {
 async function workbookFor(rows, { template = false } = {}) {
   const cols = template ? FIELDS : [...FIELDS, ...EXPORT_ONLY];
   const wb = new ExcelJS.Workbook();
+  wb.creator = (await getShopBrand()).name;
   const ws = wb.addWorksheet('Products', { views: [{ state: 'frozen', ySplit: 1 }] });
   ws.columns = cols.map((c) => ({ header: c.required ? `${c.label} *` : c.label, key: c.key, width: c.width }));
   ws.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };

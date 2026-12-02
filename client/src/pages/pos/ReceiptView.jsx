@@ -1,4 +1,5 @@
 import { formatCurrency, formatDateTime } from '../../utils/format.js';
+import { useShopBrand } from '../../context/ShopBrandContext.jsx';
 
 const money = (v) => formatCurrency(v, { decimals: 2 });
 
@@ -31,10 +32,11 @@ const qtyText = (q, unit) => `${Number(q).toLocaleString('en-IN', { maximumFract
 // Simple bill: Product, Quantity + Unit, Rate per unit, GST, Discount, Amount, Total. Inline styles so it prints the same
 // in the print window as on screen.
 function SimpleReceipt({ sale }) {
+  const { shopName } = useShopBrand();
   return (
     <div id="receipt" style={{ fontFamily: "'Courier New', monospace", fontSize: 12, lineHeight: 1.5 }}>
       <div style={{ textAlign: 'center', marginBottom: 8 }}>
-        <div style={{ fontWeight: 700, fontSize: 15 }}>ARKA MART</div>
+        <div style={{ fontWeight: 700, fontSize: 15 }}>{shopName}</div>
         <div>Department Store</div>
       </div>
       <div style={row}><span>Bill No</span><span>{sale.invoiceNumber}</span></div>
@@ -78,12 +80,13 @@ function SimpleReceipt({ sale }) {
 }
 
 export function ReceiptView({ sale }) {
+  const { shopName } = useShopBrand();
   if (sale.billType === 'simple') return <SimpleReceipt sale={sale} />;
   const breakup = gstBreakup(sale.items);
   return (
     <div className="font-mono text-xs space-y-2" id="receipt">
       <div className="text-center mb-3">
-        <div className="font-display text-base font-semibold">ARKA MART</div>
+        <div className="font-display text-base font-semibold">{shopName}</div>
         <div style={{ color: 'var(--text-muted)' }}>Department Store</div>
       </div>
       <div className="flex justify-between"><span>Invoice</span><span>{sale.invoiceNumber}</span></div>

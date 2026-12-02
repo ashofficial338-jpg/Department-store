@@ -1,6 +1,7 @@
 import ExcelJS from 'exceljs';
 import PDFDocument from 'pdfkit';
 import { toCSV } from './csv.js';
+import { getShopBrand } from './shopBrand.js';
 
 // Renders a dashboard dataset ({ title, columns, rows, summary, filtersText }) as CSV, Excel or PDF.
 export const EXPORT_FORMATS = {
@@ -39,9 +40,9 @@ function toCsvString(ds) {
   return `﻿${[...meta, table, ...summary].join('\n')}`;
 }
 
-async function toXlsxBuffer(ds) {
+async function toXlsxBuffer(ds, shopName) {
   const wb = new ExcelJS.Workbook();
-  wb.creator = 'ARKA MART';
+  wb.creator = shopName; wb.company = shopName;
   const ws = wb.addWorksheet(ds.title.slice(0, 31).replace(/[\\/*?:[\]]/g, ''));
   ws.addRow([ds.title]).font = { bold: true, size: 14 };
   ws.addRow([ds.filtersText]).font = { italic: true, color: { argb: 'FF666666' } };
@@ -84,7 +85,7 @@ async function toXlsxBuffer(ds) {
   return wb.xlsx.writeBuffer();
 }
 
-function toPdfBuffer(ds) {
+function toPdfBuffer(ds, shopName) {
   return new Promise((resolve, reject) => {
     const doc = new PDFDocument({ size: 'A4', layout: ds.columns.length > 5 ? 'landscape' : 'portrait', margin: 36 });
     const chunks = [];
@@ -101,6 +102,7 @@ function toPdfBuffer(ds) {
     const colXs = colWs.map((_, i) => left + colWs.slice(0, i).reduce((t, w) => t + w, 0));
     const bottom = () => doc.page.height - doc.page.margins.bottom;
 
+    doc.font('Helvetica-Bold').fontSize(10).fillColor('#4F46E5').text(shopName).fillColor('#000000');
     doc.font('Helvetica-Bold').fontSize(16).text(ds.title);
     doc.font('Helvetica').fontSize(9).fillColor('#555555').text(ds.filtersText).fillColor('#000000');
     if (ds.formula) doc.moveDown(0.3).font('Helvetica-Oblique').fontSize(8).text(ds.formula.replace(/[−]/g, '-').replace(/[÷]/g, '/').replace(/[×]/g, 'x'));
@@ -136,9 +138,11 @@ export async function sendExport(res, format, ds, baseName) {
   const fmt = EXPORT_FORMATS[format];
   const filename = `${baseName}.${fmt.ext}`;
   let body;
+  // Shop Name read at export time, so downloads always carry the current name from Settings.
+  const shopName = format === 'csv' ? '' : (await getShopBrand()).name;
   if (format === 'csv') body = toCsvString(ds);
-  else if (format === 'xlsx') body = Buffer.from(await toXlsxBuffer(ds));
-  else body = await toPdfBuffer(ds);
+  else if (format === 'xlsx') body = Buffer.from(await toXlsxBuffer(ds, shopName));
+  else body = await toPdfBuffer(ds, shopName);
   res.setHeader('Content-Type', fmt.mime);
   res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
   res.send(body);

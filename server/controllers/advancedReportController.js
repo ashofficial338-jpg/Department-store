@@ -16,6 +16,7 @@ import {
   SECTIONS, SHEET_ORDER, BUILT_IN_TEMPLATES, allowedSections, createContext, buildSection, hasFinancialAccess,
 } from '../services/reportSections.js';
 import { buildWorkbook, buildPdf } from '../utils/reportExport.js';
+import { shopBrand } from '../utils/shopBrand.js';
 
 const FINANCIAL_SUMMARY_KEYS = ['cogs', 'grossProfit', 'grossMargin', 'netProfit', 'netMargin', 'ebitda', 'purchases', 'purchaseOrders', 'gstOutput', 'gstInput', 'gstNet', 'addBacks'];
 const stripFinancial = (s) => Object.fromEntries(Object.entries(s).filter(([k]) => !FINANCIAL_SUMMARY_KEYS.includes(k)));
@@ -173,7 +174,7 @@ export const exportReport = catchAsync(async (req, res) => {
   const settings = (await ctx.settings()) || {};
   const now = new Date();
   const metaInfo = {
-    companyName: settings.companyName || 'Department Store', logo: settings.logo, address: settings.address, gstin: settings.gstin,
+    companyName: shopBrand(settings).name, shortName: shopBrand(settings).shortName, logo: settings.logo, address: settings.address, gstin: settings.gstin,
     reportTitle: String(title || 'Business Report').slice(0, 80), filtersText: await ctx.filtersText(), periodText: fmtPeriod(ctx.f),
     generatedText: now.toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }), generatedBy: req.user.name,
     financial: ctx.financial, compare: ctx.f.compare, sheetOrder: SHEET_ORDER,

@@ -3,10 +3,12 @@ import toast from 'react-hot-toast';
 import { Save } from 'lucide-react';
 import { PageHeader, Button, Input, Textarea } from '../../components/ui/index.js';
 import { settingsService } from '../../services/index.js';
+import { useShopBrand } from '../../context/ShopBrandContext.jsx';
 
 export function SystemSettings() {
   const [form, setForm] = useState(null);
   const [saving, setSaving] = useState(false);
+  const { refresh: refreshBrand } = useShopBrand();
 
   useEffect(() => { settingsService.get().then((r) => setForm(r.data)); }, []);
 
@@ -14,7 +16,10 @@ export function SystemSettings() {
     e.preventDefault();
     setSaving(true);
     try {
-      await settingsService.update(form);
+      const res = await settingsService.update(form);
+      setForm(res.data);
+      // New Shop Name / Short Name shows across the app (sidebar, receipts, tab title) straight away.
+      await refreshBrand();
       toast.success('Settings updated.');
     } catch (err) { toast.error(err.message); } finally { setSaving(false); }
   }
@@ -28,7 +33,12 @@ export function SystemSettings() {
 
       <form id="settings-form" onSubmit={handleSave} className="surface-card rounded-xl2 shadow-premium p-6 max-w-2xl space-y-5">
         <h3 className="font-display text-base font-semibold">Company Information</h3>
-        <Input label="Company Name" value={form.companyName} onChange={(e) => setForm((s) => ({ ...s, companyName: e.target.value }))} />
+        <div className="grid grid-cols-1 sm:grid-cols-[2fr_1fr] gap-4">
+          <Input label="Shop Name" required value={form.companyName || ''} onChange={(e) => setForm((s) => ({ ...s, companyName: e.target.value }))}
+            hint="Shown on every invoice, receipt, PDF, report and screen." />
+          <Input label="Short Name" maxLength={20} value={form.shortName || ''} placeholder={form.companyName || ''}
+            onChange={(e) => setForm((s) => ({ ...s, shortName: e.target.value }))} hint="Browser tab and logo badges. Blank = Shop Name." />
+        </div>
         <Textarea label="Address" value={form.address} onChange={(e) => setForm((s) => ({ ...s, address: e.target.value }))} />
         <div className="grid grid-cols-2 gap-4">
           <Input label="GSTIN" value={form.gstin} onChange={(e) => setForm((s) => ({ ...s, gstin: e.target.value }))} />

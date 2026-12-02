@@ -9,6 +9,7 @@ import catchAsync from '../utils/catchAsync.js';
 import { requireId, oneOf } from '../utils/validate.js';
 import { invoiceDue } from '../utils/payables.js';
 import { buildDocumentPdf, money, num } from '../utils/purchaseDocPdf.js';
+import { shopBrand } from '../utils/shopBrand.js';
 
 // GET /purchases/print/:kind/:id - printable A4 PDF of a Purchase Order, Purchase Invoice, Purchase Return or
 // Extra Purchase import / record. Shown inline (preview + print); ?download=1 downloads it.
@@ -138,7 +139,9 @@ export const printPurchaseDoc = catchAsync(async (req, res) => {
   const kind = oneOf(req.params.kind, Object.keys(BUILDERS), 'Document type');
   requireId(req.params.id, 'Document');
   const data = await BUILDERS[kind](req.params.id);
-  data.company = (await Settings.findOne().lean()) || {};
+  const settings = (await Settings.findOne().lean()) || {};
+  const brand = shopBrand(settings);
+  data.company = { ...settings, companyName: brand.name, shortName: brand.shortName };
   const pdf = await buildDocumentPdf(data);
   const name = `${data.title}-${data.number || ''}`.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '').toLowerCase();
   res.setHeader('Content-Type', 'application/pdf');

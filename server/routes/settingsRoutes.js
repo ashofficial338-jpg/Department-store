@@ -1,10 +1,12 @@
 import { Router } from 'express';
 import {
-  getSettings, updateSettings, getFieldRulesConfig, updateFieldRules, permissionCatalog, listRolePermissions, createRole, updateRolePermission, deleteRole,
+  getSettings, getBrand, updateSettings, getFieldRulesConfig, updateFieldRules, permissionCatalog, listRolePermissions, createRole, updateRolePermission, deleteRole,
 } from '../controllers/settingsController.js';
 import { protect, adminOnly } from '../middleware/auth.js';
 
 const router = Router();
+// Shop Name / Short Name only - shown on the sign-in page, so it needs no login.
+router.get('/brand', getBrand);
 router.use(protect);
 
 // Company/invoice settings are read by POS receipts and invoices for every signed-in user.

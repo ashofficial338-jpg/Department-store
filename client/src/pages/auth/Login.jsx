@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useAuth } from '../../context/AuthContext.jsx';
+import { useShopBrand } from '../../context/ShopBrandContext.jsx';
 
 const DEMO_ACCOUNTS = [
   { role: 'Super Admin', email: 'AshwinLav@gmail.com', password: 'Admin@123' },
@@ -46,6 +47,7 @@ export function Login() {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const { login } = useAuth();
+  const { shopName, monogram } = useShopBrand();
   const navigate = useNavigate();
 
   async function handleSubmit(e) {
@@ -84,11 +86,11 @@ export function Login() {
 
         <motion.div initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.7, ease: EASE }} className="relative flex items-center gap-3">
           <div className="relative w-11 h-11 rounded-xl bg-gold-gradient flex items-center justify-center font-display font-bold text-xl text-white shadow-gold">
-            A
+            {monogram}
             <span className="absolute inset-0 rounded-xl ring-1 ring-inset ring-white/40" />
           </div>
           <div className="leading-none">
-            <div className="font-display text-xl font-semibold text-white tracking-[0.14em]">ARKA MART</div>
+            <div className="font-display text-xl font-semibold text-white tracking-[0.14em]">{shopName}</div>
             <div className="text-[9px] tracking-[0.34em] uppercase text-gold-400/80 mt-1.5">Department Store</div>
           </div>
         </motion.div>
@@ -171,7 +173,7 @@ export function Login() {
         </div>
 
         <div className="relative flex items-center justify-between text-xs text-graphite-500">
-          <span>© {new Date().getFullYear()} ARKA MART</span>
+          <span>© {new Date().getFullYear()} {shopName}</span>
           <span className="tracking-[0.24em] uppercase text-[10px]">Crafted for retail excellence</span>
         </div>
       </div>
@@ -186,15 +188,15 @@ export function Login() {
           className="relative w-full max-w-[26rem]"
         >
           <div className="lg:hidden flex items-center gap-3 mb-10">
-            <div className="w-10 h-10 rounded-xl bg-gold-gradient flex items-center justify-center font-display font-bold text-white shadow-gold">A</div>
-            <span className="font-display text-xl font-semibold tracking-[0.12em]" style={{ color: 'var(--text-primary)' }}>ARKA MART</span>
+            <div className="w-10 h-10 rounded-xl bg-gold-gradient flex items-center justify-center font-display font-bold text-white shadow-gold">{monogram}</div>
+            <span className="font-display text-xl font-semibold tracking-[0.12em]" style={{ color: 'var(--text-primary)' }}>{shopName}</span>
           </div>
 
           <div className="surface-card rounded-[1.75rem] p-8 sm:p-9 shadow-premium-lg relative overflow-hidden">
             <div className="absolute top-0 inset-x-10 h-px bg-gradient-to-r from-transparent via-gold-400 to-transparent" />
             <span className="eyebrow">Welcome back</span>
             <h2 className="font-display text-[2rem] leading-tight font-semibold mt-2 mb-1.5" style={{ color: 'var(--text-primary)' }}>Sign in</h2>
-            <p className="text-sm mb-8" style={{ color: 'var(--text-secondary)' }}>Access your ARKA MART workspace.</p>
+            <p className="text-sm mb-8" style={{ color: 'var(--text-secondary)' }}>Access your {shopName} workspace.</p>
 
             <form onSubmit={handleSubmit} className="space-y-4">
               <label className="block">

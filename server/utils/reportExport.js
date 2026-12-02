@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import ExcelJS from 'exceljs';
 import PDFDocument from 'pdfkit';
+import { monogram } from './shopBrand.js';
 
 // Renders report sections (see services/reportSections.js) as a multi-sheet Excel workbook or a
 // branded PDF. Both read the same section objects, so the two files always show the same figures.
@@ -236,7 +237,7 @@ export function buildPdf(sections, meta, overview) {
     if (logo) { try { doc.image(logo, L, 18, { fit: [56, 56] }); } catch { /* unsupported image - fall back below */ } }
     if (!logo) {
       doc.circle(L + 28, 46, 26).fill(GOLD);
-      const initials = ascii(meta.companyName).split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
+      const initials = monogram(ascii(meta.shortName || meta.companyName));
       doc.fillColor('#FFFFFF').font('Helvetica-Bold').fontSize(18).text(initials, L, 36, { width: 56, align: 'center' });
     }
     doc.fillColor('#FFFFFF').font('Helvetica-Bold').fontSize(18).text(ascii(meta.companyName), L + 70, 22, { width: W - 300 });
