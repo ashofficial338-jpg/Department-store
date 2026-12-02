@@ -1,34 +1,19 @@
-import { useEffect, useState } from 'react';
-import { PageHeader, DataTable, EmptyState } from '../../components/ui/index.js';
-import { CheckCircle2 } from 'lucide-react';
-import { inventoryService } from '../../services/index.js';
+import { PageHeader } from '../../components/ui/index.js';
+import StockReportPanel from '../../components/inventory/StockReportPanel.jsx';
+
+// Inventory > Low Stock: every product at or below its minimum stock level (reorder level), live.
+const TYPES = [
+  { key: 'reorder', label: 'Low & Out of Stock', description: 'Every product at or below its minimum stock level (set in Product Master), including out of stock.' },
+  { key: 'low_stock', label: 'Low Stock', description: 'Still in stock, but at or below the minimum stock level.' },
+  { key: 'out_of_stock', label: 'Out of Stock', description: 'No stock left.' },
+];
 
 export function LowStock() {
-  const [rows, setRows] = useState([]);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => { inventoryService.lowStock().then((r) => setRows(r.data)).finally(() => setLoading(false)); }, []);
-
   return (
     <div>
-      <PageHeader title="Low Stock" crumbs={[{ label: 'Inventory' }, { label: 'Low Stock' }]} />
-      {!loading && rows.length === 0 ? (
-        <div className="surface-card rounded-xl2 shadow-premium">
-          <EmptyState icon={CheckCircle2} title="All stock levels are healthy" description="No products are currently at or below their reorder level." />
-        </div>
-      ) : (
-        <DataTable
-          loading={loading}
-          rows={rows}
-          emptyTitle="No low stock items."
-          columns={[
-            { key: 'product', header: 'Product', render: (r) => <div><div className="font-medium">{r.product?.name}</div><div className="text-xs" style={{ color: 'var(--text-muted)' }}>{r.product?.sku}</div></div> },
-            { key: 'currentStock', header: 'Current Stock', render: (r) => <span className="text-rose-600 font-semibold">{r.currentStock}</span> },
-            { key: 'reorderLevel', header: 'Reorder Level', render: (r) => r.product?.reorderLevel },
-            { key: 'shortfall', header: 'Shortfall', render: (r) => Math.max(0, (r.product?.reorderLevel || 0) - r.currentStock) },
-          ]}
-        />
-      )}
+      <PageHeader title="Low Stock" subtitle="Products to reorder, with current stock, minimum level and shortfall. Updates automatically after every sale, purchase or stock entry."
+        crumbs={[{ label: 'Inventory' }, { label: 'Low Stock' }]} />
+      <StockReportPanel types={TYPES} defaultStatus="active" />
     </div>
   );
 }

@@ -12,6 +12,10 @@ const saleItemSchema = new mongoose.Schema(
     // in `unit` (g, kg, ml, l, pcs, packet...), unitPrice = rate per `rateUnit`.
     quantity: { type: Number, required: true, min: 0.001 },
     unit: { type: String, trim: true },
+    // Billing: a unit typed by hand that is not one of the product's units (e.g. "Box" for loose items).
+    // unitFactor = stock (base) units per 1 such unit (default 1); rate and amount are per this unit.
+    manualUnit: { type: Boolean },
+    unitFactor: { type: Number },
     quantityKg: Number,
     // Simple bills, saved with the bill so old bills never change when the product changes:
     // rateUnit = the unit unitPrice is per (kg, l, pcs, packet...); baseQty / baseUnit = what was taken from stock

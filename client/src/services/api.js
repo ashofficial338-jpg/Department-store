@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { getToken, clearSession, goToLogin } from '../utils/session.js';
+import { isStockChange, announceStockChange } from '../utils/stockEvents.js';
 
 const api = axios.create({
   baseURL: import.meta.env.VITE_API_URL || '/api',
@@ -13,7 +14,11 @@ api.interceptors.request.use((config) => {
 });
 
 api.interceptors.response.use(
-  (res) => res,
+  (res) => {
+    // A saved change that moves stock: tell the stock screens (this tab and others) to reload.
+    if (isStockChange(res.config)) announceStockChange();
+    return res;
+  },
   async (error) => {
     // Blob downloads (exports) receive error bodies as Blobs; read them so the server's message is shown.
     if (error.response?.data instanceof Blob && error.response.data.type.includes('json')) {

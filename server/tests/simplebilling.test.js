@@ -121,7 +121,8 @@ test('SB-03 invalid bills are refused', async () => {
     { items: [] },
     { items: [{ product: P._id, quantity: 0, unit: 'kg', rate: 10 }] },
     { items: [{ product: P._id, quantity: -1, unit: 'kg', rate: 10 }] },
-    { items: [{ product: P._id, quantity: 1, unit: 'lb', rate: 10 }] },
+    { items: [{ product: P._id, quantity: 1, unit: 'l', rate: 10 }] }, // a measure that does not fit the item (typed units like 'Bag' are manual units)
+    { items: [{ product: P._id, quantity: 1, unit: 'Bag', unitFactor: -1, rate: 10 }] },
     { items: [{ product: P._id, quantity: 1, unit: 'kg', rate: -5 }] },
     { items: [{ product: P._id, quantity: 1, unit: 'kg', rate: 0 }] },
   ];

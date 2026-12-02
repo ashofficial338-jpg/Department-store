@@ -465,10 +465,56 @@ export const cancelSale = catchAsync(async (req, res) => {
 const SIMPLE_PAYMENTS = ['cash', 'upi', 'card', 'bank_transfer'];
 const blankValue = (v) => v === undefined || v === null || v === '';
 
+// A unit typed by hand that the product cannot convert to (e.g. "Box" of a loose item): quantity x rate per that unit;
+// stock taken = quantity x unitFactor stock units (unitFactor blank = 1). The unit is never mandatory.
+function priceManualLine(it, product, units, label) {
+  const { sellingUnit, baseUnit } = productUnits(product, units);
+  const quantity = positive(it.quantity, `Quantity for ${product.name}`, { max: 1000000 });
+  const unitFactor = blankValue(it.unitFactor) ? 1 : positive(it.unitFactor, `Stock per ${label} for ${product.name}`, { max: 1000000 });
+  const baseQty = round(quantity * unitFactor, 6);
+  const bu = units.get(baseUnit);
+  if (bu && (bu.family === 'each' || bu.family.startsWith('pack:')) && !Number.isInteger(round(baseQty * (bu.family === 'each' ? bu.factor : 1), 6))) {
+    throw new ApiError(400, `${product.name} is counted in whole ${bu.short}s: ${quantity} ${label} x ${unitFactor} is not a whole number.`);
+  }
+  // Catalogue rate per 1 manual unit = selling price per selling unit, for unitFactor stock units.
+  let catalogueRate = null;
+  if (product.sellingPrice > 0) {
+    const sellQty = convert(unitFactor, baseUnit, sellingUnit, units, product);
+    if (!Number.isNaN(sellQty)) catalogueRate = round(sellQty * product.sellingPrice, 4);
+  }
+  let rate; let edited = false;
+  if (!blankValue(it.rate)) {
+    rate = number(it.rate, `Rate for ${product.name}`, { min: 0, max: 1000000 });
+    edited = catalogueRate === null || Math.abs(rate - catalogueRate) > 0.00001;
+  } else {
+    if (catalogueRate === null) throw new ApiError(400, `Enter the rate per ${label} for ${product.name}.`);
+    rate = catalogueRate;
+  }
+  const gross = round2(quantity * rate);
+  const discountPercent = edited ? 0 : Math.min(100, Math.max(0, Number(product.discountPercent) || 0));
+  const discountAmount = round2((gross * discountPercent) / 100);
+  return {
+    product: product._id, productName: product.name, sku: product.sku, quantity, unit: label, rateUnit: label, unitPrice: rate,
+    manualUnit: true, unitFactor, rateEdited: edited, ...(edited && catalogueRate !== null ? { listPrice: catalogueRate } : {}),
+    discountPercent, grossAmount: gross, discountAmount, taxableAmount: round2(gross - discountAmount), baseUnit, baseQty,
+  };
+}
+
 function priceLine(it, product, units) {
   if (product.status !== 'active') throw new ApiError(400, `${product.name} is ${product.status} and cannot be sold.`);
-  const unit = normCode(it.unit);
-  if (!units.has(unit)) throw new ApiError(400, `Unknown unit "${it.unit}" for ${product.name}.`);
+  // Unit is optional: blank = the product's selling unit. A typed name that is not a unit of this product
+  // (or cannot convert to its stock unit) becomes a manual unit.
+  const typed = String(it.unit ?? '').trim();
+  const { sellingUnit: defaultUnit, baseUnit: stockUnit } = productUnits(product, units);
+  const unit = typed ? normCode(typed) : defaultUnit;
+  // Standard measures (kg, L, m, pcs ...) that do not fit the product are still refused below (rice cannot be sold in
+  // litres); pack words (box, bag ...) and new words become manual units.
+  const manualOk = !units.has(unit) || units.get(unit).family.startsWith('pack:');
+  if (manualOk && !compatible(unit, stockUnit, units, product)) {
+    const label = typed.replace(/\s+/g, ' ').slice(0, 20);
+    if (!label) throw new ApiError(400, `Unit for ${product.name} is not valid.`);
+    return priceManualLine(it, product, units, label);
+  }
   const quantity = positive(it.quantity, `Quantity for ${product.name}`, { max: 1000000 });
   // Conversion rules of the product (box = 24 pcs, packet = 500 g...) take part in every conversion.
   const pack = product;

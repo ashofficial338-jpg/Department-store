@@ -37,6 +37,10 @@ const ALIASES = {
   pc: 'pcs', piece: 'pcs', pieces: 'pcs', no: 'nos', number: 'nos', pkt: 'packet', packets: 'packet', halfdozen: 'half_dozen',
   'half dozen': 'half_dozen', 'half-dozen': 'half_dozen', doz: 'dozen', btl: 'bottle', ea: 'pcs', each: 'pcs', unit: 'pcs',
   meter: 'm', metre: 'm', meters: 'm', metres: 'm', mtr: 'm', mtrs: 'm', centimetre: 'cm', centimeter: 'cm', millimetre: 'mm', millimeter: 'mm', bdl: 'bundle', bx: 'box',
+  // plurals typed by hand (Billing manual unit)
+  boxes: 'box', packs: 'pack', pouches: 'pouch', sachets: 'sachet', cartons: 'carton', bundles: 'bundle', sets: 'set', cases: 'case',
+  strips: 'strip', trays: 'tray', bottles: 'bottle', jars: 'jar', tins: 'tin', cans: 'can', bags: 'bag', sacks: 'sack', buckets: 'bucket',
+  tubes: 'tube', rolls: 'roll', cups: 'cup', pairs: 'pair', dozens: 'dozen', kilograms: 'kg', kilos: 'kg', milligrams: 'mg', millilitres: 'ml', milliliters: 'ml', pcs: 'pcs', nos: 'nos',
 };
 
 export const normCode = (v) => {

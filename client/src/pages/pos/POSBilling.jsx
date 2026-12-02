@@ -10,9 +10,10 @@ import { useAuth } from '../../context/AuthContext.jsx';
 import { isAdmin } from '../../utils/permissions.js';
 import { formatCurrency } from '../../utils/format.js';
 import {
-  toUnitMap, productUnits, billingUnits, quickSizes, wholeError, fmtQty, unitShort, isMeasure, round, round2, parseOption, convert, unitRate,
+  toUnitMap, productUnits, billingUnits, quickSizes, wholeError, fmtQty, unitShort, isMeasure, round, round2, parseOption, convert, unitRate, normCode, compatible,
 } from '../../utils/units.js';
 import ReceiptView from './ReceiptView.jsx';
+import { PrintButton } from '../../components/DocumentPreview.jsx';
 import { ExcelImportExport } from '../../components/ExcelImportExport.jsx';
 
 // Billing = the Sales Entry. A saved bill IS the sale: Sales History, reports, customer balance, stock, accounts
@@ -26,7 +27,22 @@ import { ExcelImportExport } from '../../components/ExcelImportExport.jsx';
 
 const newRequestId = () => (globalThis.crypto?.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`);
 let seq = 0;
-const blankLine = () => ({ key: ++seq, product: '', quantity: '', unit: '', rate: '', rateUnit: '', touched: false, info: null, step: null, brand: '', brands: [] });
+const blankLine = () => ({ key: ++seq, product: '', quantity: '', unit: '', unitText: '', manual: false, unitFactor: '', rate: '', rateUnit: '', touched: false, info: null, step: null, brand: '', brands: [] });
+// Everyday unit names offered in the Unit box (any other name can be typed too).
+const COMMON_UNITS = ['Pieces', 'Kg', 'Grams', 'Litres', 'ml', 'Box', 'Pack', 'Packet', 'Dozen', 'Bag', 'Bottle', 'Bundle', 'Meter'];
+
+// What a typed unit means for this product: a unit it can convert (normal line) or a manual unit (rate per that
+// unit, stock = quantity x "1 unit = N stock units"). Blank = the product's selling unit (the unit is optional).
+function resolveTyped(text, p, units) {
+  const t = String(text || '').trim();
+  const { sellingUnit, baseUnit } = productUnits(p, units);
+  if (!t) return { unit: sellingUnit, manual: false };
+  const code = normCode(t);
+  if (units.has(code) && compatible(code, baseUnit, units, p)) return { unit: code, manual: false };
+  // A standard measure that does not fit (rice in litres) stays an error; pack words and new words are manual units.
+  if (units.has(code) && !units.get(code).family.startsWith('pack:')) return { unit: code, manual: false };
+  return { unit: '', manual: true };
+}
 const PAYMENT_MODES = [['cash', 'Cash'], ['upi', 'UPI'], ['card', 'Card'], ['bank_transfer', 'Bank']];
 // Built-in units, used until GET /products/units answers (and if it fails).
 const FALLBACK_UNITS = toUnitMap([
@@ -55,6 +71,26 @@ function calcLine(l, units) {
   if (!l.info) return null;
   const p = l.info;
   const { baseUnit } = productUnits(p, units);
+  if (l.manual) {
+    const label = String(l.unitText).trim();
+    const factor = l.unitFactor === '' ? 1 : Number(l.unitFactor);
+    const { sellingUnit } = productUnits(p, units);
+    const sellQty = convert(factor > 0 ? factor : 1, baseUnit, sellingUnit, units, p);
+    const catRate = Number(p.sellingPrice) > 0 && !Number.isNaN(sellQty) ? round(sellQty * Number(p.sellingPrice), 4) : null;
+    const cat = { rate: catRate, rateUnit: label };
+    const rate = l.touched ? (l.rate === '' ? null : Number(l.rate)) : catRate;
+    const out = { baseUnit, rateUnit: label, rate, cat, edited: false, gross: 0, discount: 0, taxable: 0, baseQty: 0, manual: true };
+    const q = Number(l.quantity);
+    if (!(factor > 0)) return { ...out, error: `enter how much stock 1 ${label} is` };
+    if (!(q > 0)) return out;
+    out.baseQty = round(q * factor, 6);
+    if (rate === null || !(rate >= 0)) return out;
+    out.edited = catRate === null || Math.abs(rate - catRate) > 0.00001;
+    out.gross = round2(q * rate);
+    out.discount = out.edited ? 0 : round2((out.gross * Math.min(100, Math.max(0, Number(p.discountPercent) || 0))) / 100);
+    out.taxable = round2(out.gross - out.discount);
+    return out;
+  }
   const cat = catalogueRate(p, l.unit, units);
   const rateUnit = l.touched && l.rateUnit ? l.rateUnit : cat.rateUnit;
   const rate = l.touched ? (l.rate === '' ? null : Number(l.rate)) : cat.rate;
@@ -214,7 +250,8 @@ export function POSBilling() {
   function pickProduct(key, id) {
     const p = products.find((x) => x._id === id);
     if (!p) { update(key, { product: '', info: null }); return; }
-    update(key, { product: id, info: { ...p, stock: null }, ...defaultsFor(p), rate: '', rateUnit: '', touched: false, brand: '', brands: [] });
+    const d = defaultsFor(p);
+    update(key, { product: id, info: { ...p, stock: null }, ...d, unitText: units.get(d.unit)?.short || d.unit, manual: false, unitFactor: '', rate: '', rateUnit: '', touched: false, brand: '', brands: [] });
     focusQty(key);
     loadStock(key, id);
   }
@@ -253,8 +290,9 @@ export function POSBilling() {
         const p = products.find((x) => x._id === pid);
         const cat = p ? catalogueRate(p, it.unit, units) : { rate: null };
         return {
-          ...blankLine(), product: pid, info: p ? { ...p, stock: null } : null, quantity: String(it.quantity), unit: it.unit,
-          rate: String(it.unitPrice), rateUnit: it.rateUnit, touched: !!it.rateEdited || cat.rate === null,
+          ...blankLine(), product: pid, info: p ? { ...p, stock: null } : null, quantity: String(it.quantity),
+          ...(it.manualUnit ? { unit: '', manual: true, unitText: it.unit, unitFactor: String(it.unitFactor ?? 1) } : { unit: it.unit, unitText: units.get(it.unit)?.short || it.unit }),
+          rate: String(it.unitPrice), rateUnit: it.rateUnit, touched: !!it.rateEdited || cat.rate === null || !!it.manualUnit,
           brand: it.brand ? String(it.brand._id || it.brand) : '', step: null,
         };
       });
@@ -296,8 +334,10 @@ export function POSBilling() {
         items: filled.map((l) => {
           const c = calcs.get(l.key);
           return {
-            product: l.product, quantity: Number(l.quantity), unit: l.unit,
-            ...(c.edited ? { rate: c.rate, rateUnit: c.rateUnit } : {}),
+            product: l.product, quantity: Number(l.quantity),
+            ...(l.manual
+              ? { unit: String(l.unitText).trim(), manualUnit: true, unitFactor: l.unitFactor === '' ? 1 : Number(l.unitFactor), rate: c.rate }
+              : { unit: l.unit, ...(c.edited ? { rate: c.rate, rateUnit: c.rateUnit } : {}) }),
             ...(l.brand ? { brand: l.brand } : {}),
           };
         }),
@@ -391,7 +431,7 @@ export function POSBilling() {
                           {quickSizes(l.info, units).map((o) => {
                             const on = Number(l.quantity) === o.quantity && l.unit === o.unit;
                             return (
-                              <button key={`${o.quantity}${o.unit}`} type="button" onClick={() => update(l.key, { quantity: String(o.quantity), unit: o.unit, step: o.quantity })}
+                              <button key={`${o.quantity}${o.unit}`} type="button" onClick={() => update(l.key, { quantity: String(o.quantity), unit: o.unit, unitText: units.get(o.unit)?.short || o.unit, manual: false, step: o.quantity })}
                                 className={`px-1.5 h-6 rounded text-[11px] font-medium border transition-colors ${on ? 'bg-gold-600 text-white border-transparent' : 'hover:bg-gold-50'}`}
                                 style={on ? {} : { borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}>
                                 {fmtQty(o.quantity, o.unit, units)}
@@ -404,10 +444,26 @@ export function POSBilling() {
                     </td>
                     <td className="px-3 py-2">
                       {l.info ? (
-                        <select value={l.unit} onChange={(e) => update(l.key, { unit: e.target.value, step: units.get(e.target.value)?.family === 'mass' || units.get(e.target.value)?.family === 'volume' ? null : 1 })}
-                          className={inputCls} style={inputStyle} aria-label={`Row ${i + 1} unit`}>
-                          {billingUnits(l.info, units).map((code) => <option key={code} value={code}>{units.get(code)?.label || code}</option>)}
-                        </select>
+                        <>
+                          <input list={`units-${l.key}`} value={l.unitText} placeholder={units.get(productUnits(l.info, units).sellingUnit)?.short || 'Unit'} maxLength={20}
+                            onChange={(e) => {
+                              const r = resolveTyped(e.target.value, l.info, units);
+                              const fam = units.get(r.unit)?.family;
+                              update(l.key, { unitText: e.target.value, unit: r.unit, manual: r.manual, ...(r.manual ? { touched: l.touched || l.rate !== '' } : {}), step: fam === 'mass' || fam === 'volume' || r.manual ? null : 1 });
+                            }}
+                            className={inputCls} style={inputStyle} aria-label={`Row ${i + 1} unit`} title="Pick a unit or type your own (optional)" />
+                          <datalist id={`units-${l.key}`}>
+                            {[...new Set([...billingUnits(l.info, units).map((code) => units.get(code)?.short || code), ...COMMON_UNITS])].map((u) => <option key={u} value={u} />)}
+                          </datalist>
+                          {l.manual && String(l.unitText).trim() && (
+                            <label className="flex items-center gap-1 mt-1 text-[11px] whitespace-nowrap" style={muted} title="How much stock one of this unit takes">
+                              1 {String(l.unitText).trim()} =
+                              <input type="number" min="0" step="any" value={l.unitFactor} placeholder="1" onChange={(e) => update(l.key, { unitFactor: e.target.value })}
+                                className="w-14 rounded border px-1 py-0.5 text-right" style={inputStyle} aria-label={`Row ${i + 1} stock per unit`} />
+                              {unitShort(productUnits(l.info, units).baseUnit, units, 2)}
+                            </label>
+                          )}
+                        </>
                       ) : <div className="h-10" />}
                     </td>
                     <td className="px-3 py-2">
@@ -418,7 +474,7 @@ export function POSBilling() {
                               onChange={(e) => update(l.key, { rate: e.target.value, rateUnit: c?.rateUnit, touched: true })}
                               onKeyDown={(e) => { if (e.key === 'Enter' && i === lines.length - 1) { e.preventDefault(); addLine(); } }}
                               className={`${inputCls} text-right pr-12 ${c?.rate === null ? '!border-amber-400' : ''}`} style={inputStyle} aria-label={`Row ${i + 1} rate`} />
-                            <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px]" style={muted}>/ {unitShort(c?.rateUnit, units, 1)}</span>
+                            <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px]" style={muted}>/ {c?.manual ? c.rateUnit : unitShort(c?.rateUnit, units, 1)}</span>
                           </div>
                           {c?.edited && c.cat.rate !== null && (
                             <button type="button" className="text-[11px] mt-0.5 underline" style={muted} onClick={() => update(l.key, { rate: '', rateUnit: '', touched: false })}>
@@ -499,7 +555,7 @@ export function POSBilling() {
       </div>
 
       <Modal open={!!receipt} onClose={() => setReceipt(null)} title="Bill Saved" size="sm"
-        footer={<Button icon={Printer} onClick={printReceipt} className="w-full">Print Bill</Button>}
+        footer={<div className="flex w-full gap-2">{receipt?._id && <PrintButton kind="sales-invoice" id={receipt._id} title={`Invoice ${receipt.invoiceNumber}`} label="A4 Invoice" size="md" />}<Button icon={Printer} onClick={printReceipt} className="flex-1">Print Bill</Button></div>}
       >
         {receipt && <ReceiptView sale={receipt} />}
       </Modal>
